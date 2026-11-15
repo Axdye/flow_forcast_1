@@ -20,6 +20,11 @@ dev = [
   "pytest>=8.0",
   "ruff>=0.5",
 ]
+# The physics route uses scikit-learn for K-means / PCA initialization only.
+# Keep it optional so the NumPy-only data bootstrap never needs it.
+physics = [
+  "scikit-learn>=1.3",
+]
 
 [project.scripts]
 sbona = "sbona.cli:main"

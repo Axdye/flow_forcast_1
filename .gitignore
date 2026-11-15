@@ -31,3 +31,8 @@ venv/
 build/
 dist/
 *.egg-info/
+
+# Physics route local artifacts (data bundles, runs, dev env)
+/data_physics_*/
+/outputs_physics_*/
+/.venv-physics-dev/
