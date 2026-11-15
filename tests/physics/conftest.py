@@ -197,3 +197,51 @@ def tiny_batch(bundle: PhysicsBundle):
 
     loader = make_physics_loader(bundle, "val", batch_size=2, shuffle=False, seed=SEED)
     return next(iter(loader))
+
+
+@pytest.fixture(scope="session")
+def residual_caches(
+    physics_config: PhysicsConfig,
+    base_config: Config,
+    bundle: PhysicsBundle,
+    base_checkpoint: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+):
+    """Train a one-epoch center once, then export bounded train/val caches."""
+    import torch
+
+    from sbona.evaluation.artifacts import RunArtifacts
+    from sbona.physics.residuals import export_residual_cache
+    from sbona.physics.training import CenterTrainer
+
+    root = tmp_path_factory.mktemp("physics_residuals")
+    run = RunArtifacts(root / "center")
+    trainer = CenterTrainer(
+        physics_config, base_config, bundle, base_checkpoint, run, torch.device("cpu")
+    )
+    result = trainer.fit(max_epochs=1, patience_override=1, smoke_batches=1)
+    assert result.best_checkpoint is not None
+    train = export_residual_cache(
+        trainer,
+        cfg=physics_config,
+        bundle=bundle,
+        center_checkpoint=result.best_checkpoint,
+        split="train",
+        output_dir=root / "train",
+        batch_limit=6,
+    )
+    val = export_residual_cache(
+        trainer,
+        cfg=physics_config,
+        bundle=bundle,
+        center_checkpoint=result.best_checkpoint,
+        split="val",
+        output_dir=root / "val",
+        batch_limit=4,
+    )
+    return {
+        "train": train,
+        "val": val,
+        "folder": root,
+        "checkpoint": result.best_checkpoint,
+    }

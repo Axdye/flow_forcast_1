@@ -1,16 +1,17 @@
-# Physics route: first executable batch (C1–C3 / E00–E02 inputs)
+# Physics route: first executable batch (C1–C5 / E00–E04 inputs)
 
-This runbook covers **only** the code that exists today:
+This runbook covers the code that exists today:
 
 - C1: delivered q/o/v data scripts installed under `scripts/physics_data_v1/`.
 - C2: strict physics config, bundle verification, three-variable dataset,
   directed physical graph, shared tensor contracts.
 - C3: frozen flow-only Base plus the high-dimensional public correction center.
+- C4: frozen-center residual export and train-only PCA diagnostics.
+- C5: physics/random/PCA/cluster dictionaries, masked ridge projection,
+  physics-guided clustering initialization and history-only coefficient
+  prediction (the center/oracle/predicted three-column report).
 
-Residual export, PCA, dictionary/ridge, clustering initialization and
-history-only coefficient prediction (C4–C5 / E01–E04 analysis) are **not**
-implemented yet. No GPU training result is claimed here. The local acceptance
-run was CPU-only.
+No GPU training result is claimed here. The local acceptance run was CPU-only.
 
 ## 1. Environment
 
@@ -215,7 +216,130 @@ center_raw = flow_scaler.inverse(center_z)
   parameter except `Conv1d(in_channels=1|3)`. With `temporal_dim=32` and
   `temporal_kernel=3` that difference is exactly 192 parameters.
 
-## 7. Tests
+## 7. Residual cache and PCA diagnostics (C4)
+
+Export train/val residuals from **one frozen center** (test splits are refused):
+
+```bash
+python -m sbona.physics.cli export-residuals \
+  --config configs/physics/pems08_center_qov.yaml \
+  --base-checkpoint outputs_physics_20261115/.../checkpoint_best.pt \
+  --center-checkpoint outputs_physics_20261115/center/<run>/checkpoint_best.pt \
+  --splits train val \
+  --residual-id pems08_qov_s11
+```
+
+Output:
+
+```text
+outputs_physics_20261115/residuals/PEMS08/pems08_qov_s11/
+  export.json               # command summary
+  train/{metadata.json,residuals.npz}
+  val/{metadata.json,residuals.npz}
+```
+
+`metadata.json` records `center_checkpoint_hash`, `center_config_hash`,
+bundle/window/split/graph hashes, the origin hash and the mask policy. A cache
+from a different center is rejected by `load_residual_cache`.
+
+PCA is fitted on **train only** and validated on **val**:
+
+```bash
+python -m sbona.physics.cli analyze-residuals \
+  --train-dir outputs_physics_20261115/residuals/PEMS08/pems08_qov_s11/train \
+  --val-dir   outputs_physics_20261115/residuals/PEMS08/pems08_qov_s11/val \
+  --dimensions 4,8,16,32,64 \
+  --output outputs_physics_20261115/residuals/PEMS08/pems08_qov_s11/analysis
+```
+
+The table reports explained energy and val reconstruction MAE/RMSE for each
+`M` with and without a mean bias term. Invalid target elements are excluded;
+for fitting they are mean-imputed (`MASK_POLICY` is recorded). This curve is an
+expression reference, not a deployment gain.
+
+## 8. Dictionary, projection and clustering (C5)
+
+Initialise a dictionary (train residual cache only):
+
+```bash
+python -m sbona.physics.cli init-dictionary \
+  --config configs/physics/pems08_center_qov.yaml \
+  --base-checkpoint outputs_physics_20261115/.../checkpoint_best.pt \
+  --train-dir .../residuals/PEMS08/pems08_qov_s11/train \
+  --val-dir   .../residuals/PEMS08/pems08_qov_s11/val \
+  --kind cluster --mode residual --clusters 16 \
+  --output outputs_physics_20261115/dictionaries/pems08_cluster16_s11
+```
+
+`--kind`:
+
+- `physics` - interpretable atoms (`trend`, neighbour propagation, pressure,
+  capacity recovery, optional phase profile);
+- `random` - seeded Gaussian baseline;
+- `cluster` - train-residual cluster mean/medoid templates. `--mode physics`
+  also uses train future q/o/v descriptors; the deployed model never sees them.
+
+`init-dictionary` writes `dictionary.npz`, `dictionary.json` and (for cluster
+mode) `initialization.json` with sizes, medoids, bounded operator-strength
+priors, small-residual flags and seed stability (ARI when scikit-learn is
+available).
+
+Oracle projection of a fixed dictionary:
+
+```bash
+python -m sbona.physics.cli project-residuals \
+  --config configs/physics/pems08_center_qov.yaml \
+  --base-checkpoint outputs_physics_20261115/.../checkpoint_best.pt \
+  --dictionary outputs_physics_20261115/dictionaries/pems08_cluster16_s11 \
+  --residuals .../residuals/PEMS08/pems08_qov_s11/val \
+  --output outputs_physics_20261115/projection/pems08_cluster16_s11 \
+  --ridge 1e-4
+```
+
+The masked ridge solve (column-normalised, Cholesky with least-squares
+fallback) reports rank/condition/active atoms. `projection.json` stores the
+center and oracle metrics in one document.
+
+Optional learned static dictionary:
+
+```bash
+python -m sbona.physics.cli fit-dictionary \
+  --config configs/physics/pems08_center_qov.yaml \
+  --base-checkpoint outputs_physics_20261115/.../checkpoint_best.pt \
+  --dictionary outputs_physics_20261115/dictionaries/pems08_cluster16_s11 \
+  --train-dir .../residuals/PEMS08/pems08_qov_s11/train \
+  --val-dir   .../residuals/PEMS08/pems08_qov_s11/val \
+  --output outputs_physics_20261115/dictionaries/pems08_learned16_s11 \
+  --epochs 20 --ridge 1e-4
+```
+
+## 9. History-only coefficient prediction (C5)
+
+```bash
+python -m sbona.physics.cli train-coefficients \
+  --config configs/physics/pems08_center_qov.yaml \
+  --base-checkpoint outputs_physics_20261115/.../checkpoint_best.pt \
+  --dictionary outputs_physics_20261115/dictionaries/pems08_cluster16_s11 \
+  --train-dir .../residuals/PEMS08/pems08_qov_s11/train \
+  --val-dir   .../residuals/PEMS08/pems08_qov_s11/val \
+  --predictor linear \
+  --output outputs_physics_20261115/coefficients/pems08_cluster16_linear_s11
+```
+
+`--predictor mean|linear|mlp`. The MLP uses output-space loss with the oracle
+coefficient only as an auxiliary term and early-stops on validation deployed
+raw MAE. The deployed signature is history only; `a*` stays in the trainer.
+
+`coefficients.json` always contains three columns under `methods`:
+
+- `center` - frozen center, no dictionary correction;
+- `oracle` - `C + P a*` (expression ceiling);
+- `predicted` - `C + P a_hat(history)` (deployment number).
+
+Plus `predictor.pt` for reloading. With `--batch-limit N` the run is marked
+`evaluation_scope: limited_smoke` and `scientific: false`.
+
+## 10. Tests
 
 ```bash
 python -m pytest -q tests/physics
@@ -235,8 +359,12 @@ python -m unittest discover -s scripts/physics_data_v1 \
 `build_bundle`, then checks identity hashes against the legacy `make_hashes`,
 tensor contracts, graph orientation, zero-delta initialization, frozen
 backbone, channel parity, metrics/table schema and a one-epoch center smoke run.
+C4/C5 tests cover residual identity/rejection, PCA reconstruction rows,
+synthetic coefficient recovery, zero/rank-deficient atoms, masked-ridge
+geometry, dictionary save/load, train-only clustering and the full CLI pipeline
+(export → analyze → init → project → coefficients).
 
-## 8. Known limits of this batch
+## 11. Known limits of this batch
 
 - Only PEMS08 L=12/T=12 is configured. Copy the YAML and change
   `bundle.dataset`/`horizon` for PEMS04 or T=24/48; the bundle already contains
@@ -244,7 +372,10 @@ backbone, channel parity, metrics/table schema and a one-epoch center smoke run.
 - `legacy_5d` is not implemented in `PhysicsCenter`. The old `train-single`
   Stage-B model remains the external five-dimensional row.
 - Precision is `fp32`; bfloat16 is not enabled for this trainer yet.
-- No residual cache, PCA table, dictionary, projection or coefficient model is
-  written by these commands.
+- Physics atoms are a first executable set. `definition=difference` is
+  supported, but bounded operator parameters `η` are not yet learned jointly;
+  the cluster priors only bound the initial atom strength.
+- No memory/Retrieve–Adapt, coefficient distribution or analytic moments yet.
 - The GPU commands above are the server plan. They have not been executed in
   this working tree, so no accuracy number should be quoted from them yet.
+  `--smoke-batches`/`--batch-limit` runs are explicitly non-scientific.
