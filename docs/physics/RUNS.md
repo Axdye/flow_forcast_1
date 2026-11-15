@@ -173,6 +173,27 @@ Selection is the **deployed center raw MAE on validation** (`raw_mae_all`),
 never an oracle reconstruction. `metrics.json` stores Base and Center in the
 same document and adds reporting-only deltas; undefined metrics stay `null`.
 
+### CPU wiring smoke (not a scientific result)
+
+A full PEMS08 epoch is minutes-to-hours on a pure-CPU laptop, so use the batch
+cap to check that the whole chain (data → frozen Base → center → metrics →
+checkpoint → manifest) runs end to end:
+
+```bash
+python -m sbona.physics.cli train-center \
+  --config configs/physics/pems08_center_qov.yaml \
+  --base-checkpoint outputs_physics_20261115/.../checkpoint_best.pt \
+  --run-id cpu_smoke \
+  --smoke-batches 8 \
+  --max-epochs 1 --patience 1 \
+  --device cpu
+```
+
+`--smoke-batches N` caps training and validation at the first `N` batches per
+split. Such a run is written with `evaluation_scope: limited_smoke` and
+`scientific: false`, and it deliberately does **not** append to
+`experiments_physics.csv`. Never quote its MAE as a result.
+
 ## 6. What the center actually is
 
 ```text

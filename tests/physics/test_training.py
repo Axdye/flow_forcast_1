@@ -145,3 +145,75 @@ def test_one_epoch_center_training_publishes_run(
     assert stored["methods"]["center"]["raw_mae_all"] == pytest.approx(
         stored["selection"]["best"]
     )
+    assert stored["evaluation_scope"] == "full_split"
+    assert stored["scientific"] is True
+    assert manifest["evaluation_scope"] == "full_split"
+
+
+@pytest.mark.slow
+def test_smoke_batches_are_marked_and_skip_the_experiment_table(
+    physics_config, base_config, bundle, base_checkpoint, tmp_path
+) -> None:
+    payload = physics_config.to_dict()
+    payload["training"]["max_epochs"] = 1
+    payload["training"]["patience"] = 1
+    payload["training"]["batch_size"] = 32
+    payload["training"]["eval_batch_size"] = 64
+    cfg = PhysicsConfig.from_dict(payload)
+    output_root = tmp_path / "outputs"
+    run_dir = center_run_dir(output_root, cfg, "smoke-limited")
+    run = RunArtifacts(run_dir)
+    trainer = CenterTrainer(
+        cfg, base_config, bundle, base_checkpoint, run, torch.device("cpu")
+    )
+    manifest = create_run_manifest(
+        cfg=cfg,
+        base_cfg=base_config,
+        base_config_path=tmp_path / "base_config.json",
+        base_checkpoint=base_checkpoint,
+        bundle=bundle,
+        run=run,
+        hashes=trainer.hashes,
+        smoke_batches=2,
+    )
+    assert manifest["evaluation_scope"] == "limited_smoke"
+    assert manifest["smoke_batches"] == 2
+    result = trainer.fit(max_epochs=1, patience_override=1, smoke_batches=2)
+    assert result.best_checkpoint is not None
+    assert result.best_metric is not None
+    document = finish_center_run(
+        cfg=cfg,
+        bundle=bundle,
+        run=run,
+        output_root=output_root,
+        manifest=manifest,
+        trainer=trainer,
+        best_checkpoint=result.best_checkpoint,
+        base_checkpoint=base_checkpoint,
+        best_metric=result.best_metric,
+        epochs_run=result.epochs_run,
+        smoke_batches=2,
+    )
+    assert document["evaluation_scope"] == "limited_smoke"
+    assert document["smoke_batches"] == 2
+    assert document["scientific"] is False
+    assert document["counts"]["samples"] <= 2 * 64
+    stored = json.loads((run_dir / "metrics.json").read_text())
+    assert stored["scientific"] is False
+    final_manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert final_manifest["evaluation_scope"] == "limited_smoke"
+    assert final_manifest["scientific"] is False
+    assert final_manifest["experiment_table"] is None
+    # Partial validation must never reach the shared experiment table.
+    assert not (output_root / "experiments_physics.csv").exists()
+
+
+def test_smoke_batches_must_be_positive(
+    physics_config, base_config, bundle, base_checkpoint, tmp_path
+) -> None:
+    run = RunArtifacts(tmp_path / "run")
+    trainer = CenterTrainer(
+        physics_config, base_config, bundle, base_checkpoint, run, torch.device("cpu")
+    )
+    with pytest.raises(PhysicsTrainError, match="smoke_batches"):
+        trainer.fit(max_epochs=1, smoke_batches=0)

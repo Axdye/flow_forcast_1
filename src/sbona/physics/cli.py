@@ -58,6 +58,16 @@ def _add_training(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--patience", type=int, default=None)
     parser.add_argument("--run-id", default=None, help="explicit run directory name")
     parser.add_argument("--resume", default=None, help="resume from a physics checkpoint")
+    parser.add_argument(
+        "--smoke-batches",
+        type=int,
+        default=None,
+        help=(
+            "cap train/val at the first N batches per split for a fast CPU wiring "
+            "check; results are marked limited_smoke and never enter the "
+            "experiment table"
+        ),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -234,12 +244,14 @@ def cmd_train_center(args: argparse.Namespace) -> int:
         bundle=bundle,
         run=run,
         hashes=trainer.hashes,
+        smoke_batches=args.smoke_batches,
     )
     try:
         result = trainer.fit(
             resume=resume,
             max_epochs=args.max_epochs,
             patience_override=args.patience,
+            smoke_batches=args.smoke_batches,
         )
         if result.best_checkpoint is None:
             raise PhysicsTrainError(
@@ -256,6 +268,7 @@ def cmd_train_center(args: argparse.Namespace) -> int:
             base_checkpoint=base_checkpoint,
             best_metric=result.best_metric,
             epochs_run=result.epochs_run,
+            smoke_batches=args.smoke_batches,
         )
     except BaseException as exc:  # noqa: BLE001 - write a failure artifact, then re-raise
         write_json(
@@ -275,6 +288,11 @@ def cmd_train_center(args: argparse.Namespace) -> int:
         f"center={document['methods']['center'].get('raw_mae_all')}"
     )
     print(f"metrics: {run.path('metrics.json')}")
+    if args.smoke_batches is not None:
+        print(
+            f"WARNING: smoke run (first {args.smoke_batches} batch(es) per split); "
+            "metrics are wiring checks, not scientific results"
+        )
     return 0
 
 
@@ -283,6 +301,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "batch_size", 1) < 1:
         parser.error("--batch-size must be >= 1")
+    smoke = getattr(args, "smoke_batches", None)
+    if smoke is not None and smoke < 1:
+        parser.error("--smoke-batches must be >= 1")
     return int(args.func(args))
 
 

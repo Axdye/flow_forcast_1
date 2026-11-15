@@ -341,13 +341,15 @@ class CenterTrainer:
 
     # -- train/validate -----------------------------------------------------
 
-    def _train_epoch(self, epoch: int) -> tuple[float, int, int]:
+    def _train_epoch(self, epoch: int, smoke_batches: int | None = None) -> tuple[float, int, int]:
         self.model.train()
         loader = self._train_loader(epoch)
         total_loss = 0.0
         total_count = 0
         steps = 0
-        for sample in loader:
+        for batch_index, sample in enumerate(loader):
+            if smoke_batches is not None and batch_index >= smoke_batches:
+                break
             moved = move_physics_sample(sample, self.device)
             target_z = self.stats.standardize(moved.target.values_raw)
             self.optimizer.zero_grad(set_to_none=True)
@@ -369,7 +371,7 @@ class CenterTrainer:
         return total_loss / max(total_count, 1), total_count, steps
 
     @torch.no_grad()
-    def validate(self) -> dict[str, Any]:
+    def validate(self, smoke_batches: int | None = None) -> dict[str, Any]:
         self.model.eval()
         self.backbone_eval()
         base_acc = MetricAccumulator(
@@ -384,7 +386,9 @@ class CenterTrainer:
         )
         z_sum = 0.0
         z_count = 0
-        for sample in self._val_loader:
+        for batch_index, sample in enumerate(self._val_loader):
+            if smoke_batches is not None and batch_index >= smoke_batches:
+                break
             moved = move_physics_sample(sample, self.device)
             output = self.model(
                 moved.physics_input, self.graph, self.physical_graph, self.stats
@@ -470,9 +474,12 @@ class CenterTrainer:
         resume: str | Path | None = None,
         max_epochs: int | None = None,
         patience_override: int | None = None,
+        smoke_batches: int | None = None,
     ) -> CenterTrainResult:
         max_epochs = max_epochs or self.cfg.training.max_epochs
         patience = patience_override or self.cfg.training.patience
+        if smoke_batches is not None and smoke_batches < 1:
+            raise PhysicsTrainError("smoke_batches must be >= 1 when provided")
         start_epoch = 0
         best_metric: float | None = None
         patience_counter = 0
@@ -501,13 +508,13 @@ class CenterTrainer:
         best_path: Path | None = None
         epochs_run = 0
         for epoch in range(start_epoch, max_epochs):
-            train_loss, count, steps = self._train_epoch(epoch)
+            train_loss, count, steps = self._train_epoch(epoch, smoke_batches)
             if count == 0 or steps == 0:
                 raise PhysicsTrainError(
                     "no valid training samples in an epoch; refusing to optimize"
                 )
             global_step += steps
-            metrics = self.validate()
+            metrics = self.validate(smoke_batches)
             metric = metrics["center"].get("raw_mae_all")
             if metric is None:
                 raise PhysicsTrainError(
@@ -538,6 +545,7 @@ class CenterTrainer:
                     "train_z_mse": train_loss,
                     "train_valid_elements": count,
                     "optimizer_steps": steps,
+                    "smoke_batches": smoke_batches,
                     "val": metrics,
                     "best_metric": best_metric,
                     "patience_counter": patience_counter,
@@ -581,8 +589,10 @@ def create_run_manifest(
     bundle: PhysicsBundle,
     run: RunArtifacts,
     hashes: dict[str, Any],
+    smoke_batches: int | None = None,
 ) -> dict[str, Any]:
     environment = collect_environment()
+    scope = "full_split" if smoke_batches is None else "limited_smoke"
     manifest = {
         "stage": CENTER_STAGE,
         "status": "running",
@@ -596,6 +606,8 @@ def create_run_manifest(
         "seed": int(cfg.seed),
         "config_hash": cfg.hash,
         "config": cfg.to_dict(),
+        "evaluation_scope": scope,
+        "smoke_batches": smoke_batches,
         "base_config_path": str(base_config_path),
         "base_config": base_cfg.to_dict(),
         "base_checkpoint": str(base_checkpoint),
@@ -619,10 +631,17 @@ def finish_center_run(
     base_checkpoint: Path,
     best_metric: float | None,
     epochs_run: int,
+    smoke_batches: int | None = None,
 ) -> dict[str, Any]:
-    """Reload the selected checkpoint, write metrics, append the table rows."""
+    """Reload the selected checkpoint, write metrics, append the table rows.
+
+    ``smoke_batches`` limits validation to the first N batches.  Smoke runs are
+    reported as ``limited_smoke`` / ``scientific: false`` and never append to
+    ``experiments_physics.csv`` so partial numbers cannot leak into the results.
+    """
     trainer.load_weights(best_checkpoint)
-    metrics = trainer.validate()
+    metrics = trainer.validate(smoke_batches)
+    scope = "full_split" if smoke_batches is None else "limited_smoke"
     document = physics_metrics_document(
         cfg=cfg,
         bundle=bundle,
@@ -632,19 +651,26 @@ def finish_center_run(
         best_metric=best_metric,
         epochs_run=epochs_run,
         hashes=trainer.hashes,
-        extra={"center_z_mse": metrics.get("center_z_mse")},
+        extra={
+            "center_z_mse": metrics.get("center_z_mse"),
+            "evaluation_scope": scope,
+            "smoke_batches": smoke_batches,
+            "scientific": smoke_batches is None,
+        },
     )
     write_physics_metrics(run.run_dir, document)
-    rows = center_experiment_rows(
-        cfg=cfg,
-        bundle=bundle,
-        document=document,
-        run_dir=run.run_dir,
-        base_checkpoint=base_checkpoint,
-        center_checkpoint=best_checkpoint,
-        git_state=manifest.get("environment", {}),
-    )
-    table = append_experiment_rows(output_root, rows)
+    table: Path | None = None
+    if smoke_batches is None:
+        rows = center_experiment_rows(
+            cfg=cfg,
+            bundle=bundle,
+            document=document,
+            run_dir=run.run_dir,
+            base_checkpoint=base_checkpoint,
+            center_checkpoint=best_checkpoint,
+            git_state=manifest.get("environment", {}),
+        )
+        table = append_experiment_rows(output_root, rows)
     manifest = {
         **manifest,
         "status": "completed",
@@ -652,7 +678,10 @@ def finish_center_run(
         "best_metric": best_metric,
         "epochs_run": epochs_run,
         "metrics_file": "metrics.json",
-        "experiment_table": str(table),
+        "evaluation_scope": scope,
+        "smoke_batches": smoke_batches,
+        "scientific": smoke_batches is None,
+        "experiment_table": None if table is None else str(table),
         "finished_at": _now(),
     }
     run.write_manifest(manifest)
