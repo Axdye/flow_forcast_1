@@ -96,7 +96,7 @@ python -m sbona.cli train-base \
 Find the selected Stage-A checkpoint explicitly:
 
 ```bash
-find outputs_physics_20261115 -name checkpoint_best.pt -path '*stage*A*' -o -name checkpoint_best.pt
+find outputs_physics_20261115 -name checkpoint_best.pt
 ```
 
 Pass it to the physics route as `--base-checkpoint` (or set `base.checkpoint`).

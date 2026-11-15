@@ -30,7 +30,6 @@ from sbona.physics.graph import load_physical_graph, node_order_hash
 from sbona.physics.identity import (
     file_sha256,
     scaler_hash,
-    sha256_arrays,
     sha256_payload,
     split_hash,
     window_key,
@@ -555,5 +554,4 @@ __all__ = [
     "make_physics_loader",
     "move_physics_sample",
     "bundle_identity_without_loader",
-    "sha256_arrays",
 ]

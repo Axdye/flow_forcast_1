@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
+
 import pytest
 import torch
 
 from sbona.backbones import build_backbone
 from sbona.physics.center import PhysicsCenter, PhysicsCenterError
-from sbona.physics.config import PhysicsConfig
+from sbona.physics.config import PhysicsConfig, load_physics_config
 from sbona.physics.training import build_center_model
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _center(
@@ -139,3 +144,15 @@ def test_invalid_channel_contract_is_rejected(bundle, base_config, physics_confi
             out_steps=bundle.horizon,
             num_nodes=bundle.num_nodes,
         )
+
+
+def test_shipped_configs_are_a_single_architecture_switch() -> None:
+    qov = load_physics_config(REPO_ROOT / "configs" / "physics" / "pems08_center_qov.yaml")
+    flow = load_physics_config(REPO_ROOT / "configs" / "physics" / "pems08_center_flow.yaml")
+    assert qov.bundle == flow.bundle
+    assert qov.base == flow.base
+    assert qov.training == flow.training
+    assert qov.center.channels == ("flow", "occupancy", "speed")
+    assert flow.center.channels == ("flow",)
+    assert 2 * qov.center.temporal_dim * qov.center.temporal_kernel == 192
+    assert qov.center == replace(flow.center, channels=qov.center.channels)
