@@ -1,8 +1,8 @@
 """Strict configuration for the physics route.
 
-This is deliberately separate from :mod:`sbona.config`: the legacy flow-only
-pipeline keeps its schema and hashes, while the physics route needs bundle
-identity, multivariate center channels and a different training budget.  All
+This is separate from :mod:`sbona.config`, which describes backbone/data
+contracts. The forecasting pipeline needs bundle identity, multivariate
+center channels and a shared training budget.  All
 sections reject unknown keys so a typo cannot silently change an experiment.
 """
 
@@ -287,9 +287,7 @@ class CenterEvaluationConfig:
     ALLOWED = ("horizons", "mape_min_abs_target")
 
     @classmethod
-    def from_dict(
-        cls, data: Mapping[str, Any] | None, output_steps: int
-    ) -> CenterEvaluationConfig:
+    def from_dict(cls, data: Mapping[str, Any] | None, output_steps: int) -> CenterEvaluationConfig:
         data = dict(data or {})
         _strict_map(data, cls.ALLOWED, "evaluation")
         horizons = data.get("horizons", (3, 6, 12))
@@ -330,9 +328,7 @@ class PathsConfig:
         _strict_map(data, cls.ALLOWED, "paths")
         return cls(
             data_root=None if data.get("data_root") in (None, "") else str(data["data_root"]),
-            output_root=None
-            if data.get("output_root") in (None, "")
-            else str(data["output_root"]),
+            output_root=None if data.get("output_root") in (None, "") else str(data["output_root"]),
         )
 
 
@@ -374,9 +370,7 @@ class PhysicsConfig:
             base=BaseConfig.from_dict(data.get("base")),
             center=CenterConfig.from_dict(data.get("center")),
             training=CenterTrainingConfig.from_dict(data.get("training")),
-            evaluation=CenterEvaluationConfig.from_dict(
-                data.get("evaluation"), bundle.horizon
-            ),
+            evaluation=CenterEvaluationConfig.from_dict(data.get("evaluation"), bundle.horizon),
             paths=PathsConfig.from_dict(data.get("paths")),
             schema_version=schema_version,
             protocol_id=str(data.get("protocol_id", "qov_center_v1")).strip(),

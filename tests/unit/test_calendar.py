@@ -82,7 +82,6 @@ def test_config_rejects_calendar_file_with_timestamps_disabled() -> None:
         },
         "graph": {"topology": "published_binary_undirected"},
         "backbone": {"name": "staeformer", "mode": "frozen"},
-        "adapter": {"num_candidates": 8},
     }
     with pytest.raises(ConfigError, match="contradicts"):
         Config.from_dict(raw)
@@ -112,7 +111,6 @@ def _write_fixture(root: Path, num_steps: int, calendar: np.ndarray) -> dict:
         },
         "graph": {"topology": "published_binary_undirected"},
         "backbone": {"name": "staeformer", "mode": "frozen", "dow_embedding_dim": 8},
-        "adapter": {"num_candidates": 2},
     }
 
 

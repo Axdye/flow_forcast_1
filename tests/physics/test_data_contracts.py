@@ -29,9 +29,9 @@ def test_bundle_shape_and_window_counts(bundle, synthetic_dataset) -> None:
         assert bundle.starts[split].size == counts[split]
         assert np.array_equal(
             bundle.starts[split],
-            expected_starts(
-                bundle.num_steps, bundle.history, bundle.horizon, bundle.window_policy
-            )[split],
+            expected_starts(bundle.num_steps, bundle.history, bundle.horizon, bundle.window_policy)[
+                split
+            ],
         )
 
 

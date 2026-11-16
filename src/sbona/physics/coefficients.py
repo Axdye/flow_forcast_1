@@ -43,9 +43,14 @@ from sbona.physics.descriptors import (
     history_descriptors,
 )
 from sbona.physics.dictionary import Dictionary
+from sbona.physics.dictionary_training import assert_dictionary_matches_cache
 from sbona.physics.identity import sha256_payload
 from sbona.physics.projection import masked_ridge
-from sbona.physics.residuals import ResidualCache
+from sbona.physics.residuals import (
+    ResidualCache,
+    assert_cache_matches_bundle,
+    cache_evaluation_scope,
+)
 
 COEFF_SCHEMA = "physics_coefficients_v1"
 PREDICTOR_KINDS = ("mean", "linear", "mlp")
@@ -132,9 +137,7 @@ def _predict_mlp(predictor: Predictor, values: np.ndarray) -> np.ndarray:
         output_dim=int(predictor.bias.shape[0]),
         hidden=int(predictor.hidden),
     )
-    model.load_state_dict(
-        {key: value.detach().cpu() for key, value in predictor.mlp_state.items()}
-    )
+    model.load_state_dict({key: value.detach().cpu() for key, value in predictor.mlp_state.items()})
     model.eval()
     if predictor.normalizer is not None:
         values = predictor.normalizer.transform(values)
@@ -145,11 +148,11 @@ def _predict_mlp(predictor: Predictor, values: np.ndarray) -> np.ndarray:
 
 def _aligned_indices(cache: ResidualCache, origins: np.ndarray, offset: int) -> np.ndarray:
     expected = cache.arrays["origins"][offset : offset + origins.shape[0]]
-    if not np.array_equal(expected, origins):
+    if not np.array_equal(expected, origins[: expected.size]):
         raise CoefficientError(
             "loader order does not match the residual cache; re-export the cache"
         )
-    return np.arange(offset, offset + origins.shape[0])
+    return np.arange(offset, offset + expected.size)
 
 
 def _basis_for(
@@ -177,6 +180,8 @@ def project_cache(
     batch_limit: int | None = None,
 ) -> ProjectionPass:
     """Compute oracle coefficients for every sample of ``cache``."""
+    assert_cache_matches_bundle(cache, bundle)
+    assert_dictionary_matches_cache(dictionary, cache)
     loader = make_physics_loader(
         bundle,
         cache.split,
@@ -199,10 +204,9 @@ def project_cache(
             if offset >= cache.num_samples:
                 break
             moved = move_physics_sample(sample, device)
-            index = _aligned_indices(
-                cache, moved.physics_input.origins.cpu().numpy(), offset
-            )
+            index = _aligned_indices(cache, moved.physics_input.origins.cpu().numpy(), offset)
             basis = _basis_for(dictionary, moved.physics_input, physical_graph, bundle)
+            basis = basis[: index.size]
             result = masked_ridge(basis, residual[index], valid[index], ridge=ridge)
             coefficients.append(result.coefficients.cpu().numpy())
             active.append(result.active.cpu().numpy())
@@ -217,7 +221,7 @@ def project_cache(
     return ProjectionPass(
         coefficients=np.concatenate(coefficients, axis=0),
         active=np.concatenate(active, axis=0),
-        origins=np.asarray(cache.arrays["origins"], dtype=np.int64),
+        origins=np.asarray(cache.arrays["origins"][:offset], dtype=np.int64),
         diagnostics={
             "batches": diagnostics,
             "ridge": float(ridge),
@@ -252,6 +256,8 @@ def evaluate_split(
     batch_limit: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Center/oracle/(predicted) metrics on one split in a single pass."""
+    assert_cache_matches_bundle(cache, bundle)
+    assert_dictionary_matches_cache(dictionary, cache)
     loader = make_physics_loader(
         bundle,
         cache.split,
@@ -268,9 +274,7 @@ def evaluate_split(
             cfg.evaluation.horizons,
             collect_per_sample=False,
         ),
-        "oracle": MetricAccumulator(
-            cfg.evaluation.mape_min_abs_target, cfg.evaluation.horizons
-        ),
+        "oracle": MetricAccumulator(cfg.evaluation.mape_min_abs_target, cfg.evaluation.horizons),
     }
     if predicted_coefficients is not None:
         accumulators["predicted"] = MetricAccumulator(
@@ -288,10 +292,9 @@ def evaluate_split(
             if offset >= cache.num_samples:
                 break
             moved = move_physics_sample(sample, device)
-            index = _aligned_indices(
-                cache, moved.physics_input.origins.cpu().numpy(), offset
-            )
+            index = _aligned_indices(cache, moved.physics_input.origins.cpu().numpy(), offset)
             basis = _basis_for(dictionary, moved.physics_input, physical_graph, bundle)
+            basis = basis[: index.size]
             solution = masked_ridge(basis, residual[index], valid[index], ridge=ridge)
             centers = center_raw[index]
             targets = target_raw[index]
@@ -304,9 +307,7 @@ def evaluate_split(
                 predicted = torch.from_numpy(
                     np.ascontiguousarray(predicted_coefficients[index], dtype=np.float32)
                 ).to(device)
-                correction = torch.einsum(
-                    "bm,bmtn->btn", predicted, basis[..., 0]
-                ).unsqueeze(-1)
+                correction = torch.einsum("bm,bmtn->btn", predicted, basis[..., 0]).unsqueeze(-1)
                 accumulators["predicted"].update(
                     centers + correction, targets, masks, envelope=envelope
                 )
@@ -410,15 +411,11 @@ def _train_mlp(
         epoch_loss = 0.0
         steps = 0
         order = torch.randperm(sample_count, generator=generator).numpy()
-        for batch_index, start in enumerate(
-            range(0, sample_count, cfg.training.batch_size)
-        ):
+        for batch_index, start in enumerate(range(0, sample_count, cfg.training.batch_size)):
             if batch_limit is not None and batch_index >= batch_limit:
                 break
             index = order[start : start + cfg.training.batch_size]
-            batch = collate_physics_samples(
-                [dataset[int(row)] for row in index.tolist()]
-            )
+            batch = collate_physics_samples([dataset[int(row)] for row in index.tolist()])
             moved = move_physics_sample(batch, device)
             basis = _basis_for(dictionary, moved.physics_input, physical_graph, bundle)
             prediction = model(features_tensor[index].to(device))
@@ -426,9 +423,7 @@ def _train_mlp(
             loss = _masked_mse(correction, residual[index], valid[index])
             if auxiliary_weight > 0:
                 mask = active_target[index].to(device)
-                auxiliary = _masked_mse(
-                    prediction, coefficients_target[index].to(device), mask
-                )
+                auxiliary = _masked_mse(prediction, coefficients_target[index].to(device), mask)
                 loss = loss + float(auxiliary_weight) * auxiliary
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
@@ -467,8 +462,7 @@ def _train_mlp(
         if val_mae is not None and float(val_mae) < best_mae - 1e-9:
             best_mae = float(val_mae)
             best_state = {
-                key: value.detach().cpu().clone()
-                for key, value in model.state_dict().items()
+                key: value.detach().cpu().clone() for key, value in model.state_dict().items()
             }
             best_epoch = epoch + 1
             stale = 0
@@ -543,12 +537,8 @@ def load_predictor(path: str | Path) -> Predictor:
 def _assert_alignment(cache: ResidualCache, bundle: PhysicsBundle) -> None:
     expected = np.asarray(bundle.starts[cache.split], dtype=np.int64)
     origins = np.asarray(cache.arrays["origins"], dtype=np.int64)
-    if origins.size > expected.size or not np.array_equal(
-        origins, expected[: origins.size]
-    ):
-        raise CoefficientError(
-            f"{cache.split} residual origins do not match the bundle windows"
-        )
+    if origins.size > expected.size or not np.array_equal(origins, expected[: origins.size]):
+        raise CoefficientError(f"{cache.split} residual origins do not match the bundle windows")
 
 
 def train_coefficients(
@@ -587,9 +577,7 @@ def train_coefficients(
     features_train = align_descriptors(
         history_descriptors(bundle, "train"), bundle, "train", train_cache
     )
-    features_val = align_descriptors(
-        history_descriptors(bundle, "val"), bundle, "val", val_cache
-    )
+    features_val = align_descriptors(history_descriptors(bundle, "val"), bundle, "val", val_cache)
     if features_train.shape[0] != train_cache.num_samples:
         raise CoefficientError("train descriptors and residual cache disagree")
     if features_val.shape[0] != val_cache.num_samples:
@@ -609,9 +597,7 @@ def train_coefficients(
     if batch_limit is None:
         val_limit = val_cache.num_samples
     else:
-        val_limit = min(
-            val_cache.num_samples, int(batch_limit) * cfg.training.eval_batch_size
-        )
+        val_limit = min(val_cache.num_samples, int(batch_limit) * cfg.training.eval_batch_size)
     features_val = features_val[:val_limit]
     if kind == "mean":
         predictor = fit_mean_predictor(train_pass.coefficients, train_pass.active)
@@ -681,11 +667,8 @@ def train_coefficients(
         "dictionary": dictionary.identity(),
         "diagnostics": train_pass.diagnostics,
         "ridge": float(ridge),
-        "evaluation_scope": (
-            "full_split" if batch_limit is None else "limited_smoke"
-        ),
+        **cache_evaluation_scope([train_cache, val_cache], bundle, batch_limit),
         "batch_limit": batch_limit,
-        "scientific": batch_limit is None,
         "predictor": predictor.descriptor(),
         "methods": {
             "center": val_metrics["center"],

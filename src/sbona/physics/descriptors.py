@@ -106,7 +106,9 @@ def _slope(sequence: np.ndarray, valid: np.ndarray | None = None) -> np.ndarray:
     )
 
 
-def _history_summary(raw: np.ndarray, z: np.ndarray, valid: np.ndarray, reliability: np.ndarray) -> np.ndarray:
+def _history_summary(
+    raw: np.ndarray, z: np.ndarray, valid: np.ndarray, reliability: np.ndarray
+) -> np.ndarray:
     """``raw`` [n,L,N,3], ``z`` [n,L,N,3] -> [n, N*features]."""
     flow = raw[..., 0].astype(np.float64)
     flow_valid = valid[..., 0]
@@ -116,7 +118,9 @@ def _history_summary(raw: np.ndarray, z: np.ndarray, valid: np.ndarray, reliabil
     flow_centered = np.where(flow_valid, flow - flow_mean[:, None, :], 0.0)
     flow_std = np.sqrt((flow_centered**2).sum(axis=1) / flow_count)
     flow_last = flow_safe[:, -1, :]
-    flow_delta = flow_safe[:, -1, :] - flow_safe[:, -2, :] if flow.shape[1] > 1 else np.zeros_like(flow_last)
+    flow_delta = (
+        flow_safe[:, -1, :] - flow_safe[:, -2, :] if flow.shape[1] > 1 else np.zeros_like(flow_last)
+    )
     flow_slope = _slope(flow_safe, flow_valid)
     flow_range = flow_safe.max(axis=1) - flow_safe.min(axis=1)
     coverage = flow_valid.mean(axis=1)
@@ -138,7 +142,9 @@ def _history_summary(raw: np.ndarray, z: np.ndarray, valid: np.ndarray, reliabil
             [
                 safe.sum(axis=1) / count,
                 safe[:, -1, :],
-                safe[:, -1, :] - safe[:, -2, :] if values.shape[1] > 1 else np.zeros_like(safe[:, -1, :]),
+                safe[:, -1, :] - safe[:, -2, :]
+                if values.shape[1] > 1
+                else np.zeros_like(safe[:, -1, :]),
             ]
         )
     features.append(reliability.mean(axis=1).astype(np.float64))
@@ -163,6 +169,20 @@ def history_descriptors(bundle: PhysicsBundle, split: str) -> np.ndarray:
         reliability = np.asarray(bundle.reliability[index], dtype=bool)
         output[begin:end] = _history_summary(raw, z, valid, reliability)
     return output
+
+
+def input_history_descriptors(inp) -> np.ndarray:
+    """Same features as history_descriptors, directly from a deployable input."""
+
+    def cpu(value):
+        return value.detach().cpu().numpy()
+
+    return _history_summary(
+        cpu(inp.traffic_raw),
+        cpu(inp.traffic_z),
+        cpu(inp.feature_valid),
+        cpu(inp.physical_reliability),
+    )
 
 
 def future_descriptors(bundle: PhysicsBundle, split: str = "train") -> np.ndarray:
@@ -213,9 +233,9 @@ def residual_descriptors(cache: ResidualCache) -> np.ndarray:
     signs = np.where(valid, np.sign(residual), 0.0).sum(axis=1)
     sign_fraction = signs / count
     abs_mean = np.abs(safe).sum(axis=1) / count
-    return np.concatenate(
-        [mean, std, last, delta, slope, sign_fraction, abs_mean], axis=1
-    ).astype(np.float32)
+    return np.concatenate([mean, std, last, delta, slope, sign_fraction, abs_mean], axis=1).astype(
+        np.float32
+    )
 
 
 def align_descriptors(
@@ -235,9 +255,7 @@ def align_descriptors(
     try:
         index = np.array([lookup[int(origin)] for origin in origins], dtype=np.int64)
     except KeyError as exc:  # pragma: no cover - identity check catches this first
-        raise DescriptorError(
-            f"cache origin {exc.args[0]} is not in split {split!r}"
-        ) from exc
+        raise DescriptorError(f"cache origin {exc.args[0]} is not in split {split!r}") from exc
     return np.asarray(values, dtype=np.float32)[index]
 
 

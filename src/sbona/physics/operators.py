@@ -161,7 +161,9 @@ def _recent_slope(values: Tensor, valid: Tensor, window: int) -> Tensor:
     count = weights.sum(dim=1).clamp_min(1.0)
     mean_x = x.sum(dim=1) / count
     numerator = ((x - mean_x.unsqueeze(1)) * steps.view(1, span, 1) * weights).sum(dim=1)
-    denominator = ((steps**2).view(1, span, 1) * weights).sum(dim=1).clamp_min(1e-6)
+    mean_step = (steps.view(1, span, 1) * weights).sum(dim=1) / count
+    centered = steps.view(1, span, 1) - mean_step.unsqueeze(1)
+    denominator = (centered.square() * weights).sum(dim=1).clamp_min(1e-6)
     return numerator / denominator
 
 
@@ -270,14 +272,11 @@ def _build_once(
             add(family, recovery.unsqueeze(1) * slow)
         elif family == "period_profile":
             if phase_profile is None:
-                raise OperatorError(
-                    "period_profile atom requires a train-only phase profile"
-                )
+                raise OperatorError("period_profile atom requires a train-only phase profile")
             profile = phase_profile.to(device=device, dtype=dtype)
             if profile.shape != (steps_per_day, nodes):
                 raise OperatorError(
-                    f"phase profile must be [{steps_per_day}, {nodes}], "
-                    f"got {tuple(profile.shape)}"
+                    f"phase profile must be [{steps_per_day}, {nodes}], got {tuple(profile.shape)}"
                 )
             last_phase = inp.relative_phase[:, -1]  # [B]
             offsets = torch.arange(1, out_steps + 1, device=device)
@@ -347,6 +346,8 @@ def phase_profile_from_bundle(bundle: object, split: str = "train") -> Tensor:
     """
     import numpy as np
 
+    if split != "train":
+        raise OperatorError("phase profile fitting is train-only")
     steps = int(bundle.steps_per_day)
     lo, hi = bundle.manifest["splits"][split]
     flow = np.asarray(bundle.flow[lo:hi], dtype=np.float32)
@@ -357,9 +358,7 @@ def phase_profile_from_bundle(bundle: object, split: str = "train") -> Tensor:
     counts = np.zeros((steps, nodes), dtype=np.float64)
     np.add.at(sums, phase, np.where(valid, flow, 0.0))
     np.add.at(counts, phase, valid.astype(np.float64))
-    global_mean = (
-        float(flow[valid].sum() / max(int(valid.sum()), 1)) if bool(valid.any()) else 0.0
-    )
+    global_mean = float(flow[valid].sum() / max(int(valid.sum()), 1)) if bool(valid.any()) else 0.0
     profile = np.divide(
         sums,
         counts,

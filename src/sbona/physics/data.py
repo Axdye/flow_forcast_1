@@ -255,9 +255,7 @@ class PhysicsBundle:
         windows_path = physical / f"windows_L{self.history}_T{self.horizon}.npz"
         _require(windows_path.is_file(), f"window file not found: {windows_path}")
         with np.load(windows_path, allow_pickle=False) as archive:
-            self.starts = {
-                split: np.asarray(archive[split], dtype=np.int64) for split in SPLITS
-            }
+            self.starts = {split: np.asarray(archive[split], dtype=np.int64) for split in SPLITS}
         expected = expected_starts(num_steps, self.history, self.horizon, self.window_policy)
         for split in SPLITS:
             _require(
@@ -303,9 +301,7 @@ class PhysicsBundle:
         their standardized value is exactly zero, matching the legacy loader.
         """
         if self._base_history is None:
-            filled = fill_invalid_with_mean(
-                self.flow, self.flow_valid, self.flow_scaler.mu
-            )
+            filled = fill_invalid_with_mean(self.flow, self.flow_valid, self.flow_scaler.mu)
             self._base_history = standardize_array(filled, self.flow_scaler)
         return self._base_history
 
@@ -394,22 +390,14 @@ class PhysicsWindowDataset(Dataset):
         if history_start < 0 or target_end > self.bundle.num_steps:
             raise PhysicsBundleError(f"window origin {origin} leaves the time axis")
 
-        traffic_raw = np.array(
-            self.bundle.raw[history_start:origin], dtype=np.float32, copy=True
-        )
+        traffic_raw = np.array(self.bundle.raw[history_start:origin], dtype=np.float32, copy=True)
         traffic_z = np.array(self.bundle.traffic_z[history_start:origin], copy=True)
-        feature_valid = np.array(
-            self.bundle.feature_valid[history_start:origin], copy=True
-        )
-        reliability = np.array(
-            self.bundle.reliability[history_start:origin], copy=True
-        )
+        feature_valid = np.array(self.bundle.feature_valid[history_start:origin], copy=True)
+        reliability = np.array(self.bundle.reliability[history_start:origin], copy=True)
         if traffic_raw.shape[0] != self.L:
-            raise PhysicsBundleError(
-                f"history slice length {traffic_raw.shape[0]} != {self.L}"
-            )
+            raise PhysicsBundleError(f"history slice length {traffic_raw.shape[0]} != {self.L}")
 
-        phase = (np.arange(history_start, origin, dtype=np.int64) % self.bundle.steps_per_day)
+        phase = np.arange(history_start, origin, dtype=np.int64) % self.bundle.steps_per_day
         history = self.flow_z[history_start:origin]
         observed = self.flow_valid[history_start:origin]
         tod = (phase / float(self.bundle.steps_per_day)).astype(np.float32)
@@ -509,25 +497,29 @@ def make_physics_loader(
     )
 
 
-def move_physics_sample(sample: PhysicsSample, device: torch.device) -> PhysicsSample:
-    """Move a collated sample to ``device`` without changing any contract."""
-    physical = sample.physics_input
+def move_physics_input(physical: PhysicsInput, device: torch.device) -> PhysicsInput:
+    """Transfer a history-only input, including online prediction inputs."""
     base = physical.base_input
-    return PhysicsSample(
-        physics_input=PhysicsInput(
-            base_input=ModelInput(
-                history=base.history.to(device),
-                observed=base.observed.to(device),
-                time_of_day=base.time_of_day.to(device),
-                day_of_week=base.day_of_week.to(device),
-            ),
-            traffic_raw=physical.traffic_raw.to(device),
-            traffic_z=physical.traffic_z.to(device),
-            feature_valid=physical.feature_valid.to(device),
-            physical_reliability=physical.physical_reliability.to(device),
-            relative_phase=physical.relative_phase.to(device),
-            origins=physical.origins.to(device),
+    return PhysicsInput(
+        base_input=ModelInput(
+            history=base.history.to(device),
+            observed=base.observed.to(device),
+            time_of_day=base.time_of_day.to(device),
+            day_of_week=base.day_of_week.to(device),
         ),
+        traffic_raw=physical.traffic_raw.to(device),
+        traffic_z=physical.traffic_z.to(device),
+        feature_valid=physical.feature_valid.to(device),
+        physical_reliability=physical.physical_reliability.to(device),
+        relative_phase=physical.relative_phase.to(device),
+        origins=physical.origins.to(device),
+    )
+
+
+def move_physics_sample(sample: PhysicsSample, device: torch.device) -> PhysicsSample:
+    """Move a collated training/evaluation sample to ``device``."""
+    return PhysicsSample(
+        physics_input=move_physics_input(sample.physics_input, device),
         target=TargetBatch(
             values_raw=sample.target.values_raw.to(device),
             valid=sample.target.valid.to(device),
@@ -553,5 +545,6 @@ __all__ = [
     "collate_physics_samples",
     "make_physics_loader",
     "move_physics_sample",
+    "move_physics_input",
     "bundle_identity_without_loader",
 ]

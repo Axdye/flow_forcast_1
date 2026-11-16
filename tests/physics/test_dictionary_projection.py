@@ -89,13 +89,12 @@ def test_rank_deficient_duplicate_atoms_still_reconstruct() -> None:
     basis[:, 2] = basis[:, 0]
     generator = torch.Generator().manual_seed(5)
     coefficients = torch.randn((2, 3), generator=generator)
-    residual = torch.einsum(
-        "bm,bmtn->btn", coefficients, basis[..., 0]
-    ).unsqueeze(-1)
+    residual = torch.einsum("bm,bmtn->btn", coefficients, basis[..., 0]).unsqueeze(-1)
     result = masked_ridge(basis, residual, valid, ridge=1e-8)
     torch.testing.assert_close(result.reconstruction, residual, atol=1e-3, rtol=1e-3)
     assert torch.isfinite(result.coefficients).all()
     assert result.diagnostics["condition_median"] > 1e3
+    assert result.diagnostics["rank_max"] < 3
 
 
 def test_projection_shape_validation() -> None:
@@ -105,9 +104,7 @@ def test_projection_shape_validation() -> None:
     with pytest.raises(ProjectionError, match="ridge"):
         masked_ridge(basis, residual, valid, ridge=-1.0)
     with pytest.raises(ProjectionError, match="batch"):
-        project_atom_bank(
-            _bank(basis), residual[0:1], valid
-        )
+        project_atom_bank(_bank(basis), residual[0:1], valid)
 
 
 def _bank(basis):
@@ -172,9 +169,7 @@ def test_difference_definition_reduces_saturating_atoms(tiny_batch, bundle) -> N
         tiny_batch.physics_input,
         bundle.graph,
         out_steps=bundle.horizon,
-        config=OperatorConfig(
-            families=("trend",), definition="difference", eta_reference=0.5
-        ),
+        config=OperatorConfig(families=("trend",), definition="difference", eta_reference=0.5),
     )
     ratio = difference.basis.abs().sum() / direct.basis.abs().sum().clamp_min(1e-9)
     assert torch.isfinite(ratio)
@@ -222,9 +217,7 @@ def test_dictionary_save_load_roundtrip(tiny_batch, bundle, tmp_path) -> None:
 
 def test_dictionary_rejects_name_count_mismatch() -> None:
     with pytest.raises(DictionaryError, match="name count"):
-        template_dictionary(
-            torch.zeros((2, 4, 3, 1)), names=("only_one",)
-        )
+        template_dictionary(torch.zeros((2, 4, 3, 1)), names=("only_one",))
 
 
 def test_random_dictionary_is_deterministic() -> None:
@@ -261,9 +254,7 @@ def test_pca_dictionary_can_include_mean_atom() -> None:
     mean = torch.randn(4 * 3)
     shape = (4, 3, 1)
     without_mean = pca_dictionary(components, template_shape=shape)
-    with_mean = pca_dictionary(
-        components, template_shape=shape, mean=mean, include_mean=True
-    )
+    with_mean = pca_dictionary(components, template_shape=shape, mean=mean, include_mean=True)
     assert without_mean.count == 2
     assert with_mean.count == 3
     assert with_mean.names[0] == "pca_mean"

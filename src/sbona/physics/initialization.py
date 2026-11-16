@@ -51,10 +51,14 @@ class ClusteringConfig:
     stability_seeds: tuple[int, ...] = ()
     small_residual_quantile: float = 0.1
     strength_bounds: tuple[float, float] = (0.1, 4.0)
+    representation: str = "trajectory"
+    shape_normalize: bool = False
 
     def __post_init__(self) -> None:
         if self.clusters < 1:
             raise InitializationError("clusters must be >= 1")
+        if self.representation not in ("trajectory", "summary"):
+            raise InitializationError("representation must be trajectory or summary")
         if self.mode not in CLUSTER_MODES:
             raise InitializationError(f"unknown clustering mode {self.mode!r}")
         if not (0.0 <= self.small_residual_quantile < 1.0):
@@ -76,6 +80,8 @@ class ClusteringConfig:
             "stability_seeds": [int(value) for value in self.stability_seeds],
             "small_residual_quantile": float(self.small_residual_quantile),
             "strength_bounds": [float(value) for value in self.strength_bounds],
+            "representation": self.representation,
+            "shape_normalize": self.shape_normalize,
         }
 
 
@@ -154,9 +160,7 @@ def _numpy_kmeans(
             probability = distance / max(distance.sum(), 1e-12)
             index = int(rng.choice(values.shape[0], p=probability))
             centers.append(values[index])
-            distance = np.minimum(
-                distance, ((values - values[index]) ** 2).sum(axis=1)
-            )
+            distance = np.minimum(distance, ((values - values[index]) ** 2).sum(axis=1))
         center_array = np.stack(centers).astype(np.float32)
         labels = np.zeros(values.shape[0], dtype=np.int64)
         for _ in range(max_iter):
@@ -173,11 +177,7 @@ def _numpy_kmeans(
                 members = values[labels == cluster]
                 if members.size:
                     center_array[cluster] = members.mean(axis=0)
-        inertia = float(
-            (
-                (values - center_array[labels]) ** 2
-            ).sum()
-        )
+        inertia = float(((values - center_array[labels]) ** 2).sum())
         if inertia < best_inertia:
             best_inertia = inertia
             best_labels = labels
@@ -213,8 +213,15 @@ def cluster_residuals(
     config = config or ClusteringConfig()
     if cache.split != "train":
         raise InitializationError("clustering may only use the train residual cache")
-    blocks = [residual_descriptors(cache)]
-    names = [f"residual.{name}" for name in _residual_names()]
+    if config.representation == "trajectory":
+        values = np.where(cache.valid, cache.residual, 0).reshape(cache.num_samples, -1)
+        if config.shape_normalize:
+            values = values / np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-6)
+        blocks = [values]
+        names = [f"residual.coordinate_{i}" for i in range(values.shape[1])]
+    else:
+        blocks = [residual_descriptors(cache)]
+        names = [f"residual.{name}" for name in _residual_names()]
     if config.mode == "physics":
         if future is None:
             raise InitializationError(
@@ -227,16 +234,12 @@ def cluster_residuals(
         names.extend(f"history.{index}" for index in range(history.shape[1]))
     matrix = combined_descriptors(blocks)
     if matrix.shape[0] != cache.num_samples:
-        raise InitializationError(
-            "descriptor row count must match the residual cache sample count"
-        )
+        raise InitializationError("descriptor row count must match the residual cache sample count")
 
     normalizer = fit_descriptor_normalizer(matrix) if config.standardize else None
     values = normalizer.transform(matrix) if normalizer is not None else matrix
     fit_values, fit_index = _subsample(values, config.max_samples, config.seed)
-    labels_fit, centroids = _kmeans(
-        fit_values, config.clusters, seed=config.seed
-    )
+    labels_fit, centroids = _kmeans(fit_values, config.clusters, seed=config.seed)
     labels = np.full(cache.num_samples, -1, dtype=np.int64)
     if fit_index is None:
         labels = labels_fit
@@ -272,7 +275,11 @@ def cluster_residuals(
     magnitudes = np.abs(mean_templates).reshape(config.clusters, -1).mean(axis=1)
     reference = float(np.median(magnitudes[magnitudes > 0])) if np.any(magnitudes > 0) else 1.0
     low, high = config.strength_bounds
-    threshold = float(np.quantile(magnitudes, config.small_residual_quantile)) if config.clusters > 1 else 0.0
+    threshold = (
+        float(np.quantile(magnitudes, config.small_residual_quantile))
+        if config.clusters > 1
+        else 0.0
+    )
     operator_init = []
     for cluster in range(config.clusters):
         magnitude = float(magnitudes[cluster])
@@ -292,9 +299,7 @@ def cluster_residuals(
     if config.stability_seeds:
         scores: list[float | None] = []
         for seed in config.stability_seeds:
-            repeated, _ = _kmeans(
-                fit_values, config.clusters, seed=int(seed), n_init=1
-            )
+            repeated, _ = _kmeans(fit_values, config.clusters, seed=int(seed), n_init=1)
             scores.append(_adjusted_rand(labels_fit, repeated))
         stability = {
             "seeds": [int(value) for value in config.stability_seeds],
@@ -304,7 +309,9 @@ def cluster_residuals(
                 if any(value is not None for value in scores)
                 else None
             ),
-            "method": "sklearn.adjusted_rand_score" if scores and scores[0] is not None else "unavailable",
+            "method": "sklearn.adjusted_rand_score"
+            if scores and scores[0] is not None
+            else "unavailable",
         }
 
     return ClusterInitResult(
@@ -336,9 +343,7 @@ def cluster_dictionary(
     seed: int = 11,
 ) -> Dictionary:
     templates = init.medoid_templates if use_medoids else init.mean_templates
-    names = tuple(
-        f"cluster_{index:02d}" for index in range(int(init.centroids.shape[0]))
-    )
+    names = tuple(f"cluster_{index:02d}" for index in range(int(init.centroids.shape[0])))
     return template_dictionary(
         torch.from_numpy(np.ascontiguousarray(templates)),
         kind="cluster",

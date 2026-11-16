@@ -25,6 +25,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from sbona.physics.dynamics import DynamicsConfig, dynamics_basis
 from sbona.physics.operators import (
     AtomBank,
     OperatorConfig,
@@ -59,15 +60,20 @@ class Dictionary:
     phase_profile: Tensor | None = None
     seed: int = 11
     metadata: dict[str, Any] = field(default_factory=dict)
+    dynamics: DynamicsConfig | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in DICTIONARY_KINDS:
             raise DictionaryError(f"unknown dictionary kind {self.kind!r}")
-        if self.kind == "physics" and self.physics is None:
-            raise DictionaryError("physics dictionary requires an OperatorConfig")
+        if self.physics is not None and self.dynamics is not None:
+            raise DictionaryError("choose legacy operators or bounded dynamics, not both")
+        if self.kind == "physics" and self.physics is None and self.dynamics is None:
+            raise DictionaryError("physics dictionary requires operators or dynamics")
         if self.kind in ("pca", "random", "learned", "cluster") and self.templates is None:
             raise DictionaryError(f"{self.kind} dictionary requires templates")
-        if self.kind == "hybrid" and (self.templates is None or self.physics is None):
+        if self.kind == "hybrid" and (
+            self.templates is None or (self.physics is None and self.dynamics is None)
+        ):
             raise DictionaryError("hybrid dictionary needs physics atoms and templates")
         if self.templates is not None:
             if self.templates.dim() != 4 or self.templates.shape[-1] != 1:
@@ -87,11 +93,11 @@ class Dictionary:
 
     @property
     def physics_count(self) -> int:
+        if self.dynamics is not None:
+            return len(self.dynamics.atoms)
         if self.physics is None:
             return 0
-        return sum(
-            2 if family == "trend" else 1 for family in self.physics.families
-        )
+        return sum(2 if family == "trend" else 1 for family in self.physics.families)
 
     @property
     def count(self) -> int:
@@ -114,6 +120,8 @@ class Dictionary:
             payload["phase_profile_hash"] = _tensor_hash(self.phase_profile)
         if self.physics is not None:
             payload["physics_config"] = self.physics.to_dict()
+        if self.dynamics is not None:
+            payload["dynamics_config"] = self.dynamics.to_dict()
         return payload
 
     def basis_for(
@@ -128,6 +136,8 @@ class Dictionary:
         batch = inp.traffic_raw.shape[0]
         nodes = inp.traffic_raw.shape[2]
         parts: list[Tensor] = []
+        if self.dynamics is not None:
+            parts.append(dynamics_basis(inp, graph, self.dynamics, out_steps=out_steps))
         if self.physics is not None:
             bank: AtomBank = build_atom_bank(
                 inp,
@@ -139,9 +149,7 @@ class Dictionary:
             )
             parts.append(bank.basis)
         if self.templates is not None:
-            template = self.templates.to(
-                device=inp.traffic_raw.device, dtype=inp.traffic_raw.dtype
-            )
+            template = self.templates.to(device=inp.traffic_raw.device, dtype=inp.traffic_raw.dtype)
             if template.shape[1] != out_steps or template.shape[2] != nodes:
                 raise DictionaryError(
                     f"template shape {tuple(template.shape[1:])} is incompatible with "
@@ -159,6 +167,7 @@ class Dictionary:
             "seed": int(self.seed),
             "metadata": dict(self.metadata),
             "physics": None if self.physics is None else self.physics.to_dict(),
+            "dynamics": None if self.dynamics is None else self.dynamics.to_dict(),
             "shape": None if self.templates is None else list(self.templates.shape),
         }
 
@@ -169,9 +178,7 @@ class Dictionary:
         if self.templates is not None:
             arrays["templates"] = self.templates.detach().cpu().numpy().astype(np.float32)
         if self.phase_profile is not None:
-            arrays["phase_profile"] = (
-                self.phase_profile.detach().cpu().numpy().astype(np.float32)
-            )
+            arrays["phase_profile"] = self.phase_profile.detach().cpu().numpy().astype(np.float32)
         if arrays:
             np.savez_compressed(folder / DICTIONARY_FILE, **arrays)
         document = {
@@ -192,19 +199,17 @@ class Dictionary:
         if not metadata_path.is_file():
             raise DictionaryError(f"dictionary metadata not found: {metadata_path}")
         document = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if document.get("schema_version") != DICTIONARY_SCHEMA:
+            raise DictionaryError("unsupported dictionary schema")
         definition = document.get("definition", {})
         arrays_path = folder / DICTIONARY_FILE
         arrays: dict[str, np.ndarray] = {}
         if arrays_path.is_file():
             with np.load(arrays_path, allow_pickle=False) as archive:
                 arrays = {name: np.asarray(archive[name]) for name in archive.files}
-        templates = (
-            torch.from_numpy(arrays["templates"]) if "templates" in arrays else None
-        )
+        templates = torch.from_numpy(arrays["templates"]) if "templates" in arrays else None
         phase_profile = (
-            torch.from_numpy(arrays["phase_profile"])
-            if "phase_profile" in arrays
-            else None
+            torch.from_numpy(arrays["phase_profile"]) if "phase_profile" in arrays else None
         )
         physics_payload = definition.get("physics")
         physics = None
@@ -219,7 +224,7 @@ class Dictionary:
                 use_reliability=bool(physics_payload["use_reliability"]),
                 extra=dict(physics_payload.get("extra", {})),
             )
-        return cls(
+        dictionary = cls(
             kind=str(definition["kind"]),
             names=tuple(definition["names"]),
             templates=templates,
@@ -227,7 +232,18 @@ class Dictionary:
             phase_profile=phase_profile,
             seed=int(definition.get("seed", 11)),
             metadata=dict(definition.get("metadata", {})),
+            dynamics=(
+                DynamicsConfig.from_dict(definition["dynamics"])
+                if definition.get("dynamics") is not None
+                else None
+            ),
         )
+        # JSON-normalise tuples; never accept modified parameters/templates under
+        # an old identity (coefficient/memory artifacts depend on this identity).
+        identity = json.loads(json.dumps(dictionary.identity()))
+        if identity != document.get("identity"):
+            raise DictionaryError("dictionary identity mismatch")
+        return dictionary
 
 
 def _tensor_hash(tensor: Tensor) -> str:
@@ -291,6 +307,26 @@ def template_dictionary(
     )
 
 
+def dynamics_dictionary(config: DynamicsConfig, *, seed: int = 11) -> Dictionary:
+    return Dictionary(
+        kind="physics",
+        names=tuple(a.name for a in config.atoms),
+        dynamics=config,
+        seed=seed,
+        metadata={"source": "bounded_dynamics"},
+    )
+
+
+def template_support(dictionary: Dictionary, device="cpu") -> Tensor | None:
+    regions = dictionary.metadata.get("regions")
+    if regions is None or dictionary.templates is None:
+        return None
+    weights = torch.tensor(regions["weights"], dtype=torch.float32, device=device)
+    if dictionary.static_count % len(weights):
+        raise DictionaryError("region masks do not match template count")
+    return weights.repeat(dictionary.static_count // len(weights), 1)[:, None, :, None]
+
+
 def random_dictionary(
     *,
     out_steps: int,
@@ -306,9 +342,7 @@ def random_dictionary(
     templates = torch.randn(
         (count, out_steps, num_nodes, 1), generator=generator, dtype=torch.float32
     )
-    templates = templates / templates.flatten(1).norm(dim=1).clamp_min(1e-6).view(
-        count, 1, 1, 1
-    )
+    templates = templates / templates.flatten(1).norm(dim=1).clamp_min(1e-6).view(count, 1, 1, 1)
     return template_dictionary(
         templates,
         kind="random",
@@ -330,9 +364,7 @@ def pca_dictionary(
     count = int(components.shape[0])
     if components.dim() == 2:
         if template_shape is None:
-            raise DictionaryError(
-                "2-D PCA components need template_shape=(T, N, 1)"
-            )
+            raise DictionaryError("2-D PCA components need template_shape=(T, N, 1)")
         elements = int(np.prod(template_shape))
         if elements != components.shape[1]:
             raise DictionaryError(
@@ -366,13 +398,14 @@ def hybrid_dictionary(
 ) -> Dictionary:
     if physics.kind != "physics" or static.templates is None:
         raise DictionaryError("hybrid needs a physics dictionary and static templates")
-    if physics.physics is None:
+    if physics.physics is None and physics.dynamics is None:
         raise DictionaryError("hybrid physics dictionary is missing its config")
     return Dictionary(
         kind="hybrid",
         names=tuple(physics.names) + tuple(static.names),
         templates=static.templates.clone(),
         physics=physics.physics,
+        dynamics=physics.dynamics,
         phase_profile=physics.phase_profile,
         seed=int(seed),
         metadata={"components": [physics.to_dict(), static.to_dict()]},
@@ -399,17 +432,22 @@ def fit_dictionary_templates(
     """
     if dictionary.templates is None:
         raise DictionaryError("fit-dictionary requires static templates")
+    if dictionary.physics is not None or dictionary.dynamics is not None:
+        raise DictionaryError("conditional/hybrid dictionaries require fit_conditional_dictionary")
     if residual.shape[1:] != dictionary.templates.shape[1:]:
         raise DictionaryError("residual and dictionary template shapes differ")
     if residual.shape[0] != valid.shape[0]:
         raise DictionaryError("residual and mask batch sizes differ")
-    from sbona.physics.projection import masked_ridge, projection_error
+    from sbona.physics.projection import masked_ridge
 
     templates = dictionary.templates.clone().detach().requires_grad_(True)
+    support = template_support(dictionary, templates.device)
     optimizer = torch.optim.Adam([templates], lr=float(learning_rate))
     generator = torch.Generator().manual_seed(int(seed))
     samples = int(residual.shape[0])
     effective_batch = int(batch_size or min(samples, 256))
+    if samples < 1 or effective_batch < 1 or epochs < 1 or ridge <= 0:
+        raise DictionaryError("positive samples, batch size, epochs and ridge required")
     history: list[dict[str, float]] = log if log is not None else []
     for epoch in range(int(epochs)):
         order = torch.randperm(samples, generator=generator)
@@ -425,11 +463,10 @@ def fit_dictionary_templates(
                     batch_residual,
                     batch_valid,
                     ridge=ridge,
+                    compute_diagnostics=False,
                 )
             coefficients = solution.coefficients.detach()
-            prediction = torch.einsum(
-                "bm,mtn->btn", coefficients, templates[..., 0]
-            ).unsqueeze(-1)
+            prediction = torch.einsum("bm,mtn->btn", coefficients, templates[..., 0]).unsqueeze(-1)
             mask = batch_valid.to(prediction.dtype)
             count = mask.sum().clamp_min(1.0)
             loss = (((prediction - batch_residual) ** 2) * mask).sum() / count
@@ -437,9 +474,11 @@ def fit_dictionary_templates(
             loss.backward()
             optimizer.step()
             with torch.no_grad():
-                templates.copy_(templates / templates.flatten(1).norm(dim=1).clamp_min(1e-6).view(
-                    -1, 1, 1, 1
-                ))
+                if support is not None:
+                    templates.mul_(support)
+                templates.copy_(
+                    templates / templates.flatten(1).norm(dim=1).clamp_min(1e-6).view(-1, 1, 1, 1)
+                )
             epoch_loss += float(loss.detach())
             steps += 1
         history.append(
@@ -450,13 +489,25 @@ def fit_dictionary_templates(
             }
         )
     with torch.no_grad():
-        final = masked_ridge(
-            templates.unsqueeze(0).expand(samples, -1, -1, -1, -1),
-            residual,
-            valid,
-            ridge=ridge,
-        )
-        error = projection_error(final.reconstruction, residual, valid)
+        abs_sum, sq_sum, count = 0.0, 0.0, 0
+        for start in range(0, samples, effective_batch):
+            target = residual[start : start + effective_batch]
+            mask = valid[start : start + effective_batch]
+            final = masked_ridge(
+                templates.unsqueeze(0).expand(len(target), -1, -1, -1, -1),
+                target,
+                mask,
+                ridge=ridge,
+                compute_diagnostics=False,
+            )
+            difference = (final.reconstruction - target)[mask].double()
+            abs_sum += float(difference.abs().sum())
+            sq_sum += float(difference.square().sum())
+            count += int(mask.sum())
+        error = {
+            "mae": abs_sum / count if count else None,
+            "rmse": (sq_sum / count) ** 0.5 if count else None,
+        }
     trained = template_dictionary(
         templates.detach(),
         kind="learned",
@@ -486,6 +537,7 @@ __all__ = [
     "DictionaryError",
     "Dictionary",
     "physics_dictionary",
+    "dynamics_dictionary",
     "template_dictionary",
     "random_dictionary",
     "pca_dictionary",

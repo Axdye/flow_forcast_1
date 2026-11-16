@@ -13,6 +13,11 @@ import torch
 from torch import Tensor
 
 
+def metric_units(unit="flow per sampling interval (raw publisher units)"):
+    return {"mae": unit, "rmse": unit, "mape": "percent",
+            "nvr": "fraction of valid elements", "euvr": "fraction of valid elements"}
+
+
 @dataclass
 class MetricSums:
     abs_sum: float = 0.0

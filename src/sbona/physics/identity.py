@@ -36,8 +36,7 @@ def sha256_arrays(*arrays: np.ndarray) -> str:
 def split_hash(starts: Mapping[str, np.ndarray]) -> str:
     """Match :func:`sbona.training.trainer.make_hashes` byte-for-byte."""
     payload = b"".join(
-        name.encode("utf-8")
-        + np.ascontiguousarray(np.asarray(value, dtype=np.int64)).tobytes()
+        name.encode("utf-8") + np.ascontiguousarray(np.asarray(value, dtype=np.int64)).tobytes()
         for name, value in sorted(starts.items())
     )
     return hashlib.sha256(payload).hexdigest()

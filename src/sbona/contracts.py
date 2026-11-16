@@ -83,9 +83,7 @@ class ModelInput:
             f"time_of_day must be {(b, length)}, got {tuple(self.time_of_day.shape)}",
         )
         _require(self.day_of_week.shape == (b, length), "day_of_week shape mismatch")
-        _check_same_device(
-            self.history, self.observed, self.time_of_day, self.day_of_week
-        )
+        _check_same_device(self.history, self.observed, self.time_of_day, self.day_of_week)
 
     @property
     def batch_size(self) -> int:
@@ -252,107 +250,9 @@ class BackboneOutput:
         _check_float_tensor("base_pred_z", self.base_pred_z, 4)
         _check_float_tensor("node_hidden", self.node_hidden, 3)
         _require(self.base_pred_z.shape[0] == self.node_hidden.shape[0], "batch mismatch")
-        _require(
-            self.base_pred_z.shape[2] == self.node_hidden.shape[1], "node count mismatch"
-        )
+        _require(self.base_pred_z.shape[2] == self.node_hidden.shape[1], "node count mismatch")
         _require(self.base_pred_z.shape[3] == 1, "base_pred_z channel must be 1")
         _check_same_device(self.base_pred_z, self.node_hidden)
-
-
-@dataclass
-class ActionOutput:
-    physical: Tensor  # [B, K, 5] (o, delta, m, d, rho) in physical units
-    normalized: Tensor  # [B, K, 5] each dimension in [0, 1]
-    mu: Tensor  # [B, 5]
-    sigma: Tensor  # [B, 5]
-
-    def __post_init__(self) -> None:
-        _check_float_tensor("physical", self.physical, 3)
-        _check_float_tensor("normalized", self.normalized, 3)
-        _check_float_tensor("mu", self.mu, 2)
-        _check_float_tensor("sigma", self.sigma, 2)
-        _require(self.physical.shape[-1] == 5, "actions must have 5 dims")
-        _require(self.normalized.shape == self.physical.shape, "normalized shape mismatch")
-        _require(self.mu.shape == self.sigma.shape, "mu/sigma shape mismatch")
-        _require(
-            self.mu.shape == (self.physical.shape[0], 5),
-            f"mu must be [B, 5], got {tuple(self.mu.shape)}",
-        )
-        _check_same_device(self.physical, self.normalized, self.mu, self.sigma)
-
-
-@dataclass
-class CandidateOutput:
-    pred_z: Tensor  # [B, K, T, N, 1]
-    actions: ActionOutput
-    h_global: Tensor  # [B, D]
-    base_pred_z: Tensor  # [B, T, N, 1]
-    # Optional selector logits for adapters that learn their own scorer instead
-    # of the Stage-D Router (currently only the MCL-WTA baseline).  ``None``
-    # keeps every other adapter byte-for-byte unchanged.
-    candidate_logits: Tensor | None = None  # [B, K]
-
-    def __post_init__(self) -> None:
-        _check_float_tensor("pred_z", self.pred_z, 5)
-        _check_float_tensor("h_global", self.h_global, 2)
-        _check_float_tensor("base_pred_z", self.base_pred_z, 4)
-        b, k, t, n, c = self.pred_z.shape
-        _require(c == 1, "pred_z channel must be 1")
-        _require(self.actions.physical.shape[:2] == (b, k), "action K mismatch")
-        _require(self.h_global.shape[0] == b, "h_global batch mismatch")
-        _require(self.base_pred_z.shape == (b, t, n, 1), "base_pred_z shape mismatch")
-        if self.candidate_logits is not None:
-            _check_float_tensor("candidate_logits", self.candidate_logits, 2)
-            _require(
-                self.candidate_logits.shape == (b, k),
-                f"candidate_logits must be [B, K] = {(b, k)}, got "
-                f"{tuple(self.candidate_logits.shape)}",
-            )
-        _check_same_device(self.pred_z, self.h_global, self.base_pred_z)
-
-    @property
-    def num_candidates(self) -> int:
-        return self.pred_z.shape[1]
-
-
-@dataclass
-class Top1Output:
-    pred_z: Tensor  # [B, T, N, 1]
-    index: Tensor  # int64 [B]
-    logits: Tensor  # [B, K]
-    selected_action: Tensor  # [B, 5]
-
-    def __post_init__(self) -> None:
-        _check_float_tensor("pred_z", self.pred_z, 4)
-        _check_float_tensor("logits", self.logits, 2)
-        _check_float_tensor("selected_action", self.selected_action, 2)
-        _require(self.index.dtype == torch.int64, "index must be int64")
-        _require(self.index.shape[0] == self.pred_z.shape[0], "index batch mismatch")
-        _require(self.logits.shape[0] == self.pred_z.shape[0], "logits batch mismatch")
-        _require(self.selected_action.shape == (self.pred_z.shape[0], 5), "action shape mismatch")
-        _require(self.pred_z.shape[3] == 1, "pred_z channel must be 1")
-
-
-@dataclass
-class OracleOutput:
-    error: Tensor  # [B, K], gradient retained (z-space masked MSE)
-    consistency: Tensor  # [B, K], gradient retained (dimensionless P)
-    cost: Tensor  # [B, K], detached
-    soft_target: Tensor  # [B, K], detached
-    best_index: Tensor  # int64 [B]
-    valid_sample: Tensor  # bool [B]
-
-    def __post_init__(self) -> None:
-        _check_float_tensor("error", self.error, 2)
-        _check_float_tensor("consistency", self.consistency, 2)
-        _check_float_tensor("cost", self.cost, 2)
-        _check_float_tensor("soft_target", self.soft_target, 2)
-        _require(self.best_index.dtype == torch.int64, "best_index must be int64")
-        _require(self.valid_sample.dtype == torch.bool, "valid_sample must be bool")
-        _require(self.cost.shape == self.error.shape, "cost shape mismatch")
-        _require(self.soft_target.shape == self.error.shape, "soft target shape mismatch")
-        _require(self.best_index.shape == (self.error.shape[0],), "best_index shape mismatch")
-        _require(self.valid_sample.shape == (self.error.shape[0],), "valid_sample shape mismatch")
 
 
 # ---------------------------------------------------------------------------
@@ -371,14 +271,11 @@ class BackboneAdapter(Protocol):
 
     node_feature_dim: int
 
-    def encode_and_predict(self, inp: ModelInput, graph: GraphContext) -> BackboneOutput:
-        ...
+    def encode_and_predict(self, inp: ModelInput, graph: GraphContext) -> BackboneOutput: ...
 
-    def set_mode(self, mode: str) -> None:
-        ...
+    def set_mode(self, mode: str) -> None: ...
 
-    def trainable_parameter_names(self) -> list[str]:
-        ...
+    def trainable_parameter_names(self) -> list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -398,10 +295,6 @@ __all__ = [
     "GraphContext",
     "ScalerStats",
     "BackboneOutput",
-    "ActionOutput",
-    "CandidateOutput",
-    "Top1Output",
-    "OracleOutput",
     "BackboneAdapter",
     "SampleMeta",
 ]

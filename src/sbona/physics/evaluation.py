@@ -145,9 +145,7 @@ def append_experiment_rows(
         with path.open("r", encoding="utf-8", newline="") as handle:
             header = next(csv.reader(handle), [])
         if tuple(header) != EXPERIMENT_COLUMNS:
-            raise ValueError(
-                f"{path} has an incompatible header {header}; refusing to mix tables"
-            )
+            raise ValueError(f"{path} has an incompatible header {header}; refusing to mix tables")
     with path.open("a", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=EXPERIMENT_COLUMNS, extrasaction="raise")
         if not exists:

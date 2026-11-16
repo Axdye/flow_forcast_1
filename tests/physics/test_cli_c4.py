@@ -100,6 +100,8 @@ def test_c4_c5_cli_pipeline(
                 "cluster",
                 "--clusters",
                 "2",
+                "--atoms",
+                "2",
             ]
         )
         == 0

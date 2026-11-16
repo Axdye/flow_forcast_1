@@ -88,6 +88,49 @@ def residual_dir(output_root: str | Path, dataset: str, run_id: str) -> Path:
     return Path(output_root) / "residuals" / dataset / run_id
 
 
+def assert_cache_matches_bundle(cache: ResidualCache, bundle: PhysicsBundle) -> None:
+    """Reject same-shaped caches from another dataset/scaler/window/graph."""
+    expected = {
+        "dataset": bundle.dataset,
+        "input_steps": bundle.history,
+        "output_steps": bundle.horizon,
+        "num_nodes": bundle.num_nodes,
+        **{
+            k: bundle.identity[k]
+            for k in (
+                "window_key",
+                "bundle_fingerprint",
+                "flow_scaler_hash",
+                "node_order_hash",
+                "split_hash",
+                "graph_variant_hash",
+            )
+        },
+    }
+    for key, value in expected.items():
+        if cache.identity.get(key) != value:
+            raise ResidualError(f"residual cache mismatch for {key}")
+    origins = cache.arrays["origins"]
+    starts = np.asarray(bundle.starts[cache.split], dtype=np.int64)
+    if origins.size > starts.size or not np.array_equal(origins, starts[: origins.size]):
+        raise ResidualError("residual origins do not match bundle windows")
+
+
+def cache_evaluation_scope(caches, bundle: PhysicsBundle, batch_limit=None) -> dict:
+    """Downstream evaluation must inherit bounded/smoke cache provenance."""
+    limited = batch_limit is not None or any(
+        c.identity.get("batch_limit") is not None
+        or c.identity.get("center_smoke_batches") is not None
+        or c.identity.get("base_smoke_batches") is not None
+        or c.num_samples != len(bundle.starts[c.split])
+        for c in caches
+    )
+    return {
+        "evaluation_scope": "limited_smoke" if limited else "full_split",
+        "scientific": not limited,
+    }
+
+
 @dataclass(frozen=True)
 class ResidualCache:
     """In-memory view of one exported split."""
@@ -187,9 +230,7 @@ def export_residual_cache(
             chunks["center_raw"].append(output.center_pred_raw.cpu().numpy())
             chunks["residual_raw"].append(residual.cpu().numpy())
             chunks["valid"].append(moved.target.valid.cpu().numpy())
-            chunks["relative_phase"].append(
-                moved.physics_input.relative_phase.cpu().numpy()
-            )
+            chunks["relative_phase"].append(moved.physics_input.relative_phase.cpu().numpy())
     if not chunks["origins"]:
         raise ResidualError(f"no batches exported for split {split!r}")
 
@@ -209,6 +250,12 @@ def export_residual_cache(
     )
     identity["base_checkpoint_hash"] = str(trainer.hashes.get("base_checkpoint_hash"))
     identity["batch_limit"] = batch_limit
+    # A full export of a smoke-trained center is still a smoke artifact.
+    from sbona.training.checkpoint import load_checkpoint
+
+    checkpoint_payload = load_checkpoint(center_checkpoint, map_location="cpu")
+    identity["center_smoke_batches"] = checkpoint_payload.get("smoke_batches")
+    identity["base_smoke_batches"] = checkpoint_payload.get("base_smoke_batches")
     if batch_limit is not None:
         identity["origins_hash"] = sha256_array(arrays["origins"])
 
@@ -220,9 +267,7 @@ def export_residual_cache(
     residual_flat = arrays["residual_raw"].reshape(arrays["residual_raw"].shape[0], -1)
     abs_sum = float(np.abs(residual_flat[:, :]).sum())
     sq_sum = float((residual_flat.astype(np.float64) ** 2).sum())
-    exact_zero = int(
-        np.sum(np.all(residual_flat == 0.0, axis=1) & zero_mask)
-    )
+    exact_zero = int(np.sum(np.all(residual_flat == 0.0, axis=1) & zero_mask))
     counts = {
         "samples": int(arrays["origins"].shape[0]),
         "valid_elements": valid_count,
@@ -270,9 +315,7 @@ def load_residual_cache(
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     identity = dict(metadata.get("identity", {}))
     if identity.get("schema_version") != RESIDUAL_SCHEMA:
-        raise ResidualError(
-            f"unsupported residual schema {identity.get('schema_version')!r}"
-        )
+        raise ResidualError(f"unsupported residual schema {identity.get('schema_version')!r}")
     if expected_identity is not None:
         for key, value in expected_identity.items():
             if value is None:
@@ -474,9 +517,7 @@ def analyze_residuals(
         "max_fit_samples": int(max_fit_samples),
         "seed": int(seed),
         "rows": rows,
-        "identity_hash": sha256_payload(
-            {"train": train.identity, "val": val.identity}
-        ),
+        "identity_hash": sha256_payload({"train": train.identity, "val": val.identity}),
     }
 
 

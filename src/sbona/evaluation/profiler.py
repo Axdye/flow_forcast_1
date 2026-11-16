@@ -99,32 +99,6 @@ def profile_callable(
     return results
 
 
-@torch.no_grad()
-def profile_model(
-    model,
-    make_input: Callable[[int], tuple[object, object]],
-    batch_sizes: tuple[int, ...] = (1, 64),
-    warmup: int = 100,
-    iterations: int = 1000,
-    device: torch.device | str = "cuda",
-) -> dict[str, object]:
-    """Profile ``model.predict_top1(*make_input(batch_size))`` on device."""
-    model.eval()
-    cache: dict[int, tuple[object, object]] = {}
-
-    def run(batch_size: int):
-        if batch_size not in cache:
-            cache[batch_size] = make_input(batch_size)
-        inp, graph = cache[batch_size]
-        return model.predict_top1(inp, graph)
-
-    return profile_callable(
-        run,
-        batch_sizes=batch_sizes,
-        warmup=warmup,
-        iterations=iterations,
-        device=device,
-    )
 
 
-__all__ = ["measure_latency", "profile_callable", "profile_model"]
+__all__ = ["measure_latency", "profile_callable"]

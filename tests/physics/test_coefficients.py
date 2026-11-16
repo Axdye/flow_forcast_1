@@ -48,9 +48,7 @@ def test_future_descriptors_are_train_only(bundle) -> None:
         future_descriptors(bundle, "val")
 
 
-def test_residual_clustering_exports_templates_and_priors(
-    residual_caches, bundle
-) -> None:
+def test_residual_clustering_exports_templates_and_priors(residual_caches, bundle) -> None:
     train = residual_caches["train"]
     init = cluster_residuals(
         train,
@@ -61,9 +59,7 @@ def test_residual_clustering_exports_templates_and_priors(
             stability_seeds=(11, 12),
             max_samples=200,
         ),
-        history=align_descriptors(
-            history_descriptors(bundle, "train"), bundle, "train", train
-        ),
+        history=align_descriptors(history_descriptors(bundle, "train"), bundle, "train", train),
     )
     assert isinstance(init, ClusterInitResult)
     assert init.labels.shape == (train.num_samples,)
@@ -83,9 +79,7 @@ def test_residual_clustering_exports_templates_and_priors(
     assert len(document["medoid_indices"]) == 3
 
 
-def test_physics_guided_clustering_uses_future_descriptors(
-    residual_caches, bundle
-) -> None:
+def test_physics_guided_clustering_uses_future_descriptors(residual_caches, bundle) -> None:
     train = residual_caches["train"]
     init = cluster_residuals(
         train,
@@ -149,11 +143,12 @@ def test_train_coefficients_reports_center_oracle_and_predicted(
     assert document["scientific"] is False
     for method in ("center", "oracle", "predicted"):
         assert document["methods"][method]["raw_mae_all"] is not None
-    assert document["methods"]["oracle"]["raw_mae_all"] <= document["methods"]["center"][
-        "raw_mae_all"
-    ] + 1e-6
+    assert (
+        document["methods"]["oracle"]["raw_mae_all"]
+        <= document["methods"]["center"]["raw_mae_all"] + 1e-6
+    )
     predictor = result["predictor"]
-    features = history_descriptors(bundle, "val")[:3 * physics_config.training.eval_batch_size]
+    features = history_descriptors(bundle, "val")[: 3 * physics_config.training.eval_batch_size]
     predicted = predictor.predict(features)
     assert predicted.shape == (features.shape[0], dictionary.count)
     path = save_predictor(tmp_path / "predictor", predictor)
@@ -180,9 +175,7 @@ def test_mean_predictor_is_constant(physics_config, bundle, residual_caches) -> 
     assert result["document"]["methods"]["predicted"]["raw_mae_all"] is not None
 
 
-def test_mlp_predictor_runs_with_output_space_loss(
-    physics_config, bundle, residual_caches
-) -> None:
+def test_mlp_predictor_runs_with_output_space_loss(physics_config, bundle, residual_caches) -> None:
     dictionary = _dictionary(residual_caches, bundle, clusters=2)
     result = train_coefficients(
         dictionary,

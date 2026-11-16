@@ -65,9 +65,7 @@ def test_residual_export_roundtrip_and_identity(
     reloaded = load_residual_cache(folder, expected_identity=cache.identity)
     np.testing.assert_array_equal(reloaded.arrays["origins"], cache.arrays["origins"])
     with pytest.raises(ResidualError, match="center_checkpoint_hash"):
-        load_residual_cache(
-            folder, expected_identity={"center_checkpoint_hash": "0" * 64}
-        )
+        load_residual_cache(folder, expected_identity={"center_checkpoint_hash": "0" * 64})
 
     expected = residual_identity(
         cfg=physics_config,

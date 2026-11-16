@@ -52,9 +52,7 @@ class QoVEncoder(nn.Module):
         self.in_channels = int(in_channels)
         self.temporal_dim = int(temporal_dim)
         self.hidden_dim = int(hidden_dim)
-        self.conv = nn.Conv1d(
-            in_channels, temporal_dim, kernel_size=kernel, padding=kernel // 2
-        )
+        self.conv = nn.Conv1d(in_channels, temporal_dim, kernel_size=kernel, padding=kernel // 2)
         self.norm = nn.LayerNorm(temporal_dim)
         self.act = nn.GELU()
         self.proj = nn.Linear(temporal_dim, hidden_dim)
@@ -142,9 +140,7 @@ class PhysicsCenter(nn.Module):
         self.spatial_context = spatial_context
 
         self.projector = FeatureProjector(backbone.node_feature_dim, hidden_dim)
-        self.qov_encoder = QoVEncoder(
-            len(names), temporal_dim, hidden_dim, temporal_kernel
-        )
+        self.qov_encoder = QoVEncoder(len(names), temporal_dim, hidden_dim, temporal_kernel)
         self.head_norm = nn.LayerNorm(3 * hidden_dim)
         self.head_fc1 = nn.Linear(3 * hidden_dim, head_hidden_dim)
         self.head_act = nn.GELU()
@@ -153,9 +149,7 @@ class PhysicsCenter(nn.Module):
         if zero_init:
             nn.init.zeros_(self.head_fc2.weight)
             nn.init.zeros_(self.head_fc2.bias)
-        self.register_buffer(
-            "_center_feature_dim", torch.tensor(3 * hidden_dim), persistent=False
-        )
+        self.register_buffer("_center_feature_dim", torch.tensor(3 * hidden_dim), persistent=False)
 
     @property
     def kind(self) -> str:
@@ -193,9 +187,7 @@ class PhysicsCenter(nn.Module):
                 f"graph={physical_graph.num_nodes}"
             )
         if inp.input_steps != self.in_steps:
-            raise PhysicsCenterError(
-                f"center expects L={self.in_steps}, got L={inp.input_steps}"
-            )
+            raise PhysicsCenterError(f"center expects L={self.in_steps}, got L={inp.input_steps}")
 
         base = self.backbone.encode_and_predict(inp.base_input, graph)
         if base.base_pred_z.shape[1] != self.out_steps:

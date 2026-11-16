@@ -57,8 +57,13 @@ def graph_variant_hash(
     return sha256_payload({"variant": GRAPH_VARIANT, "arrays": arrays_hash})
 
 
-def fd_hash(occupancy: np.ndarray, flow: np.ndarray, capacity: np.ndarray,
-            supported: np.ndarray, q995: np.ndarray) -> str:
+def fd_hash(
+    occupancy: np.ndarray,
+    flow: np.ndarray,
+    capacity: np.ndarray,
+    supported: np.ndarray,
+    q995: np.ndarray,
+) -> str:
     return sha256_payload(
         {
             "variant": GRAPH_VARIANT + "_fd",

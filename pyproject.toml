@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sbona"
 version = "0.1.0"
-description = "SBoN-Adapter: structured best-of-N residual candidates for traffic flow forecasting"
+description = "Traffic physics dictionaries, causal retrieval and coefficient mixture moments"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -28,6 +28,7 @@ physics = [
 
 [project.scripts]
 sbona = "sbona.cli:main"
+sbona-physics = "sbona.physics.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -5,7 +5,7 @@ import pytest
 
 from sbona.config import Config, ConfigError
 from sbona.data.graph import GraphError, build_graph_context
-from sbona.evaluation.runner import metric_units
+from sbona.evaluation.metrics import metric_units
 
 
 def _base_dict() -> dict:
@@ -21,7 +21,6 @@ def _base_dict() -> dict:
         },
         "graph": {"topology": "derived_binary_undirected"},
         "backbone": {"name": "staeformer", "mode": "frozen"},
-        "adapter": {"num_candidates": 8},
     }
 
 

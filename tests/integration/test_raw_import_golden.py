@@ -82,7 +82,7 @@ def test_published_raw_files_reproduce_audited_artifacts(
 
     cfg = load_config(REPO_ROOT / "configs" / "experiments" / f"{config_name}.yaml")
     prepared, _ = prepare_dataset(cfg, data_root, output_root)
-    hashes = make_hashes(prepared, cfg, cfg.adapter.num_candidates)
+    hashes = make_hashes(prepared, cfg, 1)
 
     golden = GOLDEN[dataset]
     assert hashes["data_hash"] == golden["data_hash"], "raw flow values changed"

@@ -20,7 +20,6 @@ def _base_dict() -> dict:
         },
         "graph": {"topology": "published_binary_undirected"},
         "backbone": {"name": "staeformer", "mode": "frozen"},
-        "adapter": {"num_candidates": 8},
     }
 
 
@@ -53,16 +52,6 @@ def test_identity_graph_is_an_explicit_diagnostic() -> None:
     assert cfg.graph.topology == "identity"
 
 
-def test_alpha_below_one_needs_explicit_ablation_method_id() -> None:
-    raw = _base_dict()
-    raw["oracle"] = {"alpha": 0.5, "temperature": 0.5}
-    raw["loss"] = {"consistency": 0.0}
-    with pytest.raises(ConfigError, match="explicit ablation method_id"):
-        Config.from_dict(raw)
-
-    raw["method_id"] = "sbona_cost_only_ablation"
-    cfg = Config.from_dict(raw)
-    assert cfg.oracle.alpha == 0.5
 
 
 def test_split_ratios_must_sum_to_one() -> None:
@@ -79,11 +68,6 @@ def test_unimplemented_accumulation_is_rejected() -> None:
         Config.from_dict(raw)
 
 
-def test_unfreezing_candidates_for_router_is_rejected() -> None:
-    raw = _base_dict()
-    raw["training"] = {"freeze_candidates_for_router": False}
-    with pytest.raises(ConfigError, match="freezes candidates"):
-        Config.from_dict(raw)
 
 
 def test_horizons_must_fit_output_steps() -> None:
@@ -190,14 +174,6 @@ def test_staeformer_input_dim_accepts_the_official_three_channel_projection() ->
         Config.from_dict(raw)
 
 
-def test_wta_score_weight_is_parsed_and_validated() -> None:
-    raw = _base_dict()
-    raw["loss"] = {"wta_score": 0.25}
-    assert Config.from_dict(raw).loss.wta_score == pytest.approx(0.25)
-
-    raw["loss"] = {"wta_score": -1.0}
-    with pytest.raises(ConfigError, match="loss.wta_score must be >= 0"):
-        Config.from_dict(raw)
 
 
 def test_shipped_experiment_configs_still_parse() -> None:
@@ -226,15 +202,3 @@ def test_every_backbone_has_a_pems08_experiment_config() -> None:
         # later change to ``BACKBONE_PARAM_DEFAULTS`` cannot silently change an
         # experiment that was already recorded.
         assert cfg.backbone.params == BACKBONE_PARAM_DEFAULTS[name]
-
-
-def test_mcl_wta_config_selects_the_wta_baseline() -> None:
-    import yaml
-
-    path = Path(__file__).resolve().parents[2] / "configs" / "experiments" / "pems08_mcl_wta.yaml"
-    cfg = Config.from_dict(yaml.safe_load(path.read_text(encoding="utf-8")))
-    # The CLI appends the kind, so the stored run is ``sbona_mcl_wta``.
-    assert cfg.method_id == "sbona"
-    assert cfg.adapter.num_candidates >= 2
-    assert cfg.loss.wta_score > 0
-

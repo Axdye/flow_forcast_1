@@ -1,11 +1,7 @@
-"""Command line entry point for the physics route.
+"""Unified physics dictionary, causal retrieval and mixture forecasting CLI.
 
-``validate-input`` verifies a bundle and one real batch; ``train-center`` trains
-the public center; ``export-residuals``/``analyze-residuals`` produce the C4
-cache and PCA table; ``init-dictionary``/``project-residuals``/
-``fit-dictionary``/``train-coefficients`` implement the C5 dictionary and
-history-only closed loop.  None of these commands touch the legacy A/B/C/D
-stages or discover runs under the legacy output root.
+Includes fresh Base/center training, train-only dictionary and memory fitting,
+coefficient distribution training, frozen evaluation and history-only prediction.
 """
 
 from __future__ import annotations
@@ -41,17 +37,24 @@ from sbona.physics.descriptors import (
 )
 from sbona.physics.dictionary import (
     Dictionary,
+    dynamics_dictionary,
     fit_dictionary_templates,
-    physics_dictionary,
 )
+from sbona.physics.dictionary_training import (
+    assert_dictionary_matches_cache,
+    cluster_dynamics_dictionary,
+    fit_conditional_dictionary,
+)
+from sbona.physics.dynamics import manual_dynamics
 from sbona.physics.initialization import (
     ClusteringConfig,
     cluster_dictionary,
     cluster_residuals,
 )
-from sbona.physics.operators import OperatorConfig
 from sbona.physics.residuals import (
     analyze_residuals,
+    assert_cache_matches_bundle,
+    cache_evaluation_scope,
     export_residual_cache,
     load_residual_cache,
     residual_dir,
@@ -106,10 +109,14 @@ def _add_training(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m sbona.physics.cli",
-        description="three-variable physics route (center first batch)",
+        prog="sbona",
+        description="Physics dictionary → Retrieve–Adapt → coefficient mixture → analytic moments",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    base = sub.add_parser("train-base", help="train a fresh backbone on verified bundle windows")
+    _add_common(base)
+    _add_training(base)
+    base.set_defaults(func=cmd_train_base)
 
     validate = sub.add_parser(
         "validate-input",
@@ -193,11 +200,21 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--output", required=True, help="output dictionary folder")
     init.add_argument(
         "--kind",
-        default="cluster",
-        choices=("physics", "random", "cluster"),
+        default="physics",
+        choices=("physics", "random", "cluster", "pca"),
         help="dictionary initialisation family",
     )
     init.add_argument("--clusters", type=int, default=16)
+    init.add_argument(
+        "--initialization",
+        default="manual",
+        choices=("manual", "residual", "physics"),
+        help="bounded dynamics: manual scales or train-cluster parameter fitting",
+    )
+    init.add_argument("--init-epochs", type=int, default=20)
+    init.add_argument("--max-cluster-samples", type=int, default=128)
+    init.add_argument("--cluster-features", choices=("trajectory", "summary"), default="trajectory")
+    init.add_argument("--shape-normalize", action="store_true")
     init.add_argument(
         "--mode",
         default="residual",
@@ -205,7 +222,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="cluster on residual shape alone or with train future q/o/v",
     )
     init.add_argument("--seed", type=int, default=11)
-    init.add_argument("--atoms", type=int, default=16, help="atom count for random/physics")
+    init.add_argument(
+        "--atoms", type=int, default=16, help="M: dictionary columns, independent of clusters C"
+    )
+    init.add_argument(
+        "--regions",
+        type=int,
+        default=1,
+        help="topology groups; total M must be divisible by regions",
+    )
     init.add_argument("--ridge", type=float, default=1e-4)
     init.add_argument("--batch-limit", type=int, default=None)
     init.set_defaults(func=cmd_init_dictionary)
@@ -224,7 +249,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     fitdict = sub.add_parser(
         "fit-dictionary",
-        help="fit static dictionary templates on train residuals (C5)",
+        help="fit bounded dynamics and/or static dictionary templates on train residuals",
     )
     _add_common(fitdict)
     fitdict.add_argument("--dictionary", required=True, help="initial dictionary folder")
@@ -247,9 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
     coeff.add_argument("--train-dir", required=True)
     coeff.add_argument("--val-dir", required=True)
     coeff.add_argument("--output", required=True, help="output run folder")
-    coeff.add_argument(
-        "--predictor", default="linear", choices=PREDICTOR_KINDS
-    )
+    coeff.add_argument("--predictor", default="linear", choices=PREDICTOR_KINDS)
     coeff.add_argument("--ridge", type=float, default=1e-4)
     coeff.add_argument("--batch-limit", type=int, default=None)
     coeff.add_argument("--batch-size", type=int, default=None)
@@ -260,6 +283,65 @@ def build_parser() -> argparse.ArgumentParser:
     coeff.add_argument("--mlp-dropout", type=float, default=0.0)
     coeff.add_argument("--auxiliary-weight", type=float, default=0.1)
     coeff.set_defaults(func=cmd_train_coefficients)
+
+    memory = sub.add_parser(
+        "build-memory", help="freeze train history keys and optimal coefficients"
+    )
+    _add_common(memory)
+    memory.add_argument("--dictionary", required=True)
+    memory.add_argument("--train-dir", required=True)
+    memory.add_argument("--output", required=True)
+    memory.add_argument("--max-entries", type=int, default=None)
+    memory.set_defaults(func=cmd_build_memory)
+
+    forecast = sub.add_parser(
+        "train-forecast",
+        help="train Retrieve–Adapt and coefficient mixture; export deployment bundle",
+    )
+    _add_common(forecast)
+    forecast.add_argument("--center-checkpoint", required=True)
+    for name in ("dictionary", "memory", "train-dir", "val-dir", "output"):
+        forecast.add_argument("--" + name, required=True)
+    forecast.add_argument(
+        "--candidates", type=int, default=8, help="K; use 1 for the matched point baseline"
+    )
+    forecast.add_argument("--neighbors", type=int, default=16, help="R; use 0 to disable retrieval")
+    forecast.add_argument("--hidden", type=int, default=128)
+    forecast.add_argument("--max-epochs", type=int, default=None)
+    forecast.add_argument("--patience", type=int, default=None)
+    forecast.add_argument("--resume", default=None)
+    forecast.add_argument("--point-weight", type=float, default=1.0)
+    forecast.add_argument("--energy-weight", type=float, default=1.0)
+    forecast.add_argument("--anchors", choices=("cluster", "sobol", "random"), default="cluster")
+    forecast.add_argument("--uniform-weights", action="store_true")
+    forecast.set_defaults(func=cmd_train_forecast)
+
+    evaluate = sub.add_parser("evaluate", help="evaluate a frozen deployment bundle on val/test")
+    _add_common(evaluate)
+    evaluate.add_argument("--run", required=True)
+    evaluate.add_argument("--split", choices=("val", "test"), default="val")
+    evaluate.add_argument("--batch-limit", type=int, default=None)
+    evaluate.add_argument("--save-predictions", action="store_true")
+    evaluate.set_defaults(func=cmd_evaluate_forecast)
+
+    predict = sub.add_parser(
+        "predict", help="forecast from history NPZ containing only traffic_raw and origins"
+    )
+    _add_common(predict)
+    predict.add_argument("--run", required=True)
+    predict.add_argument("--history", required=True)
+    predict.add_argument("--output", required=True)
+    predict.set_defaults(func=cmd_predict)
+
+    profile = sub.add_parser(
+        "profile", help="compare complete explicit-mixture and analytic-mean deployment"
+    )
+    _add_common(profile)
+    profile.add_argument("--run", required=True)
+    profile.add_argument("--batch-size", type=int, default=1)
+    profile.add_argument("--warmup", type=int, default=10)
+    profile.add_argument("--iterations", type=int, default=50)
+    profile.set_defaults(func=cmd_profile_forecast)
     return parser
 
 
@@ -295,9 +377,7 @@ def cmd_validate_input(args: argparse.Namespace) -> int:
     cfg, data_root, output_root = _load(args)
     bundle = _load_bundle_for(args, cfg, data_root)
     summary = bundle.summary()
-    loader = make_physics_loader(
-        bundle, args.split, args.batch_size, shuffle=False, seed=cfg.seed
-    )
+    loader = make_physics_loader(bundle, args.split, args.batch_size, shuffle=False, seed=cfg.seed)
     sample = next(iter(loader))
     result: dict[str, Any] = {
         "bundle": summary,
@@ -379,9 +459,7 @@ def cmd_train_center(args: argparse.Namespace) -> int:
     if resume is not None:
         run_dir = resume.parent
         if args.run_id and center_run_dir(output_root, cfg, args.run_id) != run_dir:
-            raise PhysicsConfigError(
-                "--run-id and --resume point at different run directories"
-            )
+            raise PhysicsConfigError("--run-id and --resume point at different run directories")
     else:
         run_dir = center_run_dir(output_root, cfg, args.run_id)
     if run_dir.exists() and any(run_dir.iterdir()) and resume is None and not args.force:
@@ -536,7 +614,9 @@ def _center_context(
     )
 
 
-def _with_batch_size(cfg: PhysicsConfig, batch_size: int | None, eval_batch_size: int | None = None) -> PhysicsConfig:
+def _with_batch_size(
+    cfg: PhysicsConfig, batch_size: int | None, eval_batch_size: int | None = None
+) -> PhysicsConfig:
     if batch_size is None and eval_batch_size is None:
         return cfg
     payload = cfg.to_dict()
@@ -554,8 +634,7 @@ def cmd_export_residuals(args: argparse.Namespace) -> int:
     device = resolve_device(args.device)
     ctx = _center_context(args, cfg, bundle, data_root, output_root)
     residual_id = args.residual_id or (
-        f"{bundle.dataset}_L{bundle.history}_T{bundle.horizon}_"
-        f"{cfg.center.kind}_s{cfg.seed}"
+        f"{bundle.dataset}_L{bundle.history}_T{bundle.horizon}_{cfg.center.kind}_s{cfg.seed}"
     )
     root = residual_dir(output_root, bundle.dataset, residual_id)
     center_checkpoint = Path(args.center_checkpoint)
@@ -596,18 +675,14 @@ def cmd_export_residuals(args: argparse.Namespace) -> int:
 def cmd_analyze_residuals(args: argparse.Namespace) -> int:
     if args.max_fit_samples < 1:
         raise PhysicsConfigError("--max-fit-samples must be >= 1")
-    dimensions = tuple(
-        int(value) for value in str(args.dimensions).split(",") if value.strip()
-    )
+    dimensions = tuple(int(value) for value in str(args.dimensions).split(",") if value.strip())
     if not dimensions or any(value < 1 for value in dimensions):
         raise PhysicsConfigError("--dimensions must be a comma-separated positive list")
     train = load_residual_cache(args.train_dir)
     val = load_residual_cache(args.val_dir)
     for key in ("center_checkpoint_hash", "dataset", "bundle_fingerprint"):
         if train.identity.get(key) != val.identity.get(key):
-            raise PhysicsConfigError(
-                f"train/val residual caches differ on {key}; re-export both"
-            )
+            raise PhysicsConfigError(f"train/val residual caches differ on {key}; re-export both")
     document = analyze_residuals(
         train,
         val,
@@ -633,21 +708,80 @@ def cmd_analyze_residuals(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_train_base(args):
+    from sbona.physics.base import train_base
+
+    cfg, data_root, output_root = _load(args)
+    bundle = _bundle_for_c4(args, cfg, data_root)
+    base_cfg = resolve_base_config(cfg, data_root)[1]
+    path = train_base(
+        cfg,
+        base_cfg,
+        bundle,
+        output_root / "base" / (args.run_id or "default"),
+        resolve_device(args.device),
+        epochs=args.max_epochs,
+        patience=args.patience,
+        smoke_batches=args.smoke_batches,
+        resume=args.resume,
+    )
+    print(f"base checkpoint: {path}")
+    return 0
+
+
 def cmd_init_dictionary(args: argparse.Namespace) -> int:
     cfg, data_root, output_root = _load(args)
     bundle = _bundle_for_c4(args, cfg, data_root)
     train = load_residual_cache(args.train_dir)
     if train.split != "train":
         raise PhysicsConfigError("init-dictionary requires a train residual cache")
+    assert_cache_matches_bundle(train, bundle)
     output = Path(args.output)
-    if args.kind == "cluster":
-        history = align_descriptors(
-            history_descriptors(bundle, "train"), bundle, "train", train
-        )
-        future = (
-            align_descriptors(
-                future_descriptors(bundle, "train"), bundle, "train", train
+    if args.regions < 1 or args.atoms % args.regions != 0:
+        raise PhysicsConfigError("total atoms must be divisible by positive regions")
+    atom_count = int(args.atoms) // int(args.regions)
+    if args.kind == "cluster" and int(args.clusters) != atom_count:
+        raise PhysicsConfigError("static cluster baseline requires clusters = atoms / regions")
+    if args.kind != "physics" and args.initialization != "manual":
+        raise PhysicsConfigError("--initialization applies only to --kind physics")
+    if args.kind == "physics":
+        if args.initialization == "manual":
+            dictionary = dynamics_dictionary(manual_dynamics(atom_count), seed=int(args.seed))
+        else:
+            future = None
+            if args.initialization == "physics":
+                future = align_descriptors(
+                    future_descriptors(bundle, "train"), bundle, "train", train
+                )
+            init = cluster_residuals(
+                train,
+                config=ClusteringConfig(
+                    clusters=int(args.clusters),
+                    mode=args.initialization,
+                    seed=int(args.seed),
+                    representation=args.cluster_features,
+                    shape_normalize=args.shape_normalize,
+                ),
+                future=future,
             )
+            dictionary = cluster_dynamics_dictionary(
+                init,
+                bundle,
+                train,
+                atoms=atom_count,
+                epochs=int(args.init_epochs),
+                max_samples_per_cluster=int(args.max_cluster_samples),
+                ridge=float(args.ridge),
+                seed=int(args.seed),
+                device=resolve_device(args.device),
+            )
+            write_json(
+                output / "initialization.json", dictionary.metadata["operator_initialization"]
+            )
+    elif args.kind == "cluster":
+        history = align_descriptors(history_descriptors(bundle, "train"), bundle, "train", train)
+        future = (
+            align_descriptors(future_descriptors(bundle, "train"), bundle, "train", train)
             if args.mode == "physics"
             else None
         )
@@ -658,6 +792,8 @@ def cmd_init_dictionary(args: argparse.Namespace) -> int:
                 mode=args.mode,
                 seed=int(args.seed),
                 stability_seeds=(int(args.seed), int(args.seed) + 1, int(args.seed) + 2),
+                representation=args.cluster_features,
+                shape_normalize=args.shape_normalize,
             ),
             history=history,
             future=future,
@@ -670,16 +806,29 @@ def cmd_init_dictionary(args: argparse.Namespace) -> int:
         dictionary = random_dictionary(
             out_steps=bundle.horizon,
             num_nodes=bundle.num_nodes,
-            count=int(args.atoms),
+            count=atom_count,
             seed=int(args.seed),
         )
-    else:
-        from sbona.physics.operators import phase_profile_from_bundle
+    elif args.kind == "pca":
+        from sbona.physics.dictionary import pca_dictionary
+        from sbona.physics.residuals import fit_pca_basis
 
-        dictionary = physics_dictionary(
-            OperatorConfig(),
-            phase_profile=phase_profile_from_bundle(bundle),
+        pca = fit_pca_basis(train, dimension=atom_count, seed=int(args.seed))
+        dictionary = pca_dictionary(
+            torch.from_numpy(pca.components),
+            template_shape=pca.shape,
+            seed=int(args.seed),
         )
+    if args.regions > 1:
+        from sbona.physics.regions import graph_regions, regionalize_dictionary
+
+        dictionary = regionalize_dictionary(dictionary, graph_regions(bundle.graph, args.regions))
+    dictionary.metadata.update(
+        {
+            "source_cache": dict(train.identity),
+            **cache_evaluation_scope([train], bundle),
+        }
+    )
     dictionary.save(output)
     summary = {
         "kind": dictionary.kind,
@@ -687,6 +836,7 @@ def cmd_init_dictionary(args: argparse.Namespace) -> int:
         "names": list(dictionary.names),
         "identity": dictionary.identity(),
         "output": str(output),
+        **cache_evaluation_scope([train], bundle, args.batch_limit),
     }
     if args.val_dir:
         from sbona.physics.coefficients import evaluate_split
@@ -702,6 +852,7 @@ def cmd_init_dictionary(args: argparse.Namespace) -> int:
             batch_limit=args.batch_limit,
         )
         summary["val"] = {"center": metrics["center"], "oracle": metrics["oracle"]}
+        summary.update(cache_evaluation_scope([train, val], bundle, args.batch_limit))
         write_json(output / "initialization_report.json", summary)
     print(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
     return 0
@@ -743,6 +894,7 @@ def cmd_project_residuals(args: argparse.Namespace) -> int:
         "oracle": metrics["oracle"],
         "diagnostics": pass_result.diagnostics,
         "counts": metrics["center"].get("counts", {}),
+        **cache_evaluation_scope([cache], bundle, args.batch_limit),
     }
     output = Path(args.output)
     write_json(output / "projection.json", document)
@@ -764,17 +916,35 @@ def cmd_fit_dictionary(args: argparse.Namespace) -> int:
     train = load_residual_cache(args.train_dir)
     if train.split != "train":
         raise PhysicsConfigError("fit-dictionary requires a train residual cache")
-    residual = torch.from_numpy(train.residual)
-    valid = torch.from_numpy(train.valid)
-    trained = fit_dictionary_templates(
-        dictionary,
-        residual,
-        valid,
+    assert_cache_matches_bundle(train, bundle)
+    assert_dictionary_matches_cache(dictionary, train)
+    fit_kwargs = dict(
         epochs=int(args.epochs),
         learning_rate=float(args.learning_rate),
         ridge=float(args.ridge),
         batch_size=int(args.batch_size),
         seed=int(args.seed),
+    )
+    if dictionary.physics is not None or dictionary.dynamics is not None:
+        trained = fit_conditional_dictionary(
+            dictionary,
+            bundle,
+            train,
+            device=resolve_device(args.device),
+            **fit_kwargs,
+        )
+    else:
+        trained = fit_dictionary_templates(
+            dictionary,
+            torch.from_numpy(train.residual),
+            torch.from_numpy(train.valid),
+            **fit_kwargs,
+        )
+    trained.metadata.update(
+        {
+            "source_cache": dict(train.identity),
+            **cache_evaluation_scope([train], bundle),
+        }
     )
     output = Path(args.output)
     trained.save(output)
@@ -783,6 +953,7 @@ def cmd_fit_dictionary(args: argparse.Namespace) -> int:
         "schema_version": "physics_dictionary_fit_v1",
         "dictionary": trained.identity(),
         "train_cache": dict(train.identity),
+        **cache_evaluation_scope([train], bundle),
         "train": evaluate_split(
             trained, bundle, train, cfg, device=device, ridge=float(args.ridge)
         ),
@@ -792,7 +963,8 @@ def cmd_fit_dictionary(args: argparse.Namespace) -> int:
         report["val"] = evaluate_split(
             trained, bundle, val, cfg, device=device, ridge=float(args.ridge)
         )
-        write_json(output / "fit_report.json", report)
+        report.update(cache_evaluation_scope([train, val], bundle))
+    write_json(output / "fit_report.json", report)
     print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
     return 0
 
@@ -837,6 +1009,172 @@ def cmd_train_coefficients(args: argparse.Namespace) -> int:
     )
     print(f"report: {output / 'coefficients.json'}")
     print(f"predictor: {predictor_path}")
+    return 0
+
+
+def cmd_build_memory(args):
+    from sbona.physics.memory import build_memory
+
+    cfg, data_root, _ = _load(args)
+    bundle = _bundle_for_c4(args, cfg, data_root)
+    memory = build_memory(
+        Dictionary.load(args.dictionary),
+        bundle,
+        load_residual_cache(args.train_dir),
+        cfg,
+        device=resolve_device(args.device),
+        max_entries=args.max_entries,
+        seed=cfg.seed,
+    )
+    memory.save(args.output)
+    print(f"memory: {args.output} ({len(memory.origins)} training entries)")
+    return 0
+
+
+def cmd_train_forecast(args):
+    from sbona.physics.forecast import train_forecast
+    from sbona.physics.identity import file_sha256
+    from sbona.physics.memory import CoefficientMemory
+
+    cfg, data_root, output_root = _load(args)
+    bundle = _bundle_for_c4(args, cfg, data_root)
+    train, val = load_residual_cache(args.train_dir), load_residual_cache(args.val_dir)
+    checkpoint = Path(args.center_checkpoint)
+    if checkpoint.is_dir():
+        checkpoint /= "checkpoint_best.pt"
+    if file_sha256(checkpoint) != train.identity["center_checkpoint_hash"]:
+        raise ValueError("forecast center checkpoint does not match residuals")
+    context = _center_context(args, cfg, bundle, data_root, output_root)
+    output = Path(args.output)
+    if output.exists() and any(output.iterdir()) and args.resume is None:
+        raise ValueError(f"forecast output already contains files: {output}")
+    _, document = train_forecast(
+        context.model,
+        Dictionary.load(args.dictionary),
+        CoefficientMemory.load(args.memory),
+        bundle,
+        train,
+        val,
+        cfg,
+        resolve_base_config(cfg, data_root)[1],
+        output,
+        device=resolve_device(args.device),
+        candidates=args.candidates,
+        neighbors=args.neighbors,
+        hidden=args.hidden,
+        epochs=args.max_epochs,
+        patience=args.patience,
+        point_weight=args.point_weight,
+        energy_weight=args.energy_weight,
+        anchors=args.anchors,
+        uniform_weights=args.uniform_weights,
+        resume=args.resume,
+    )
+    print(f"forecast: {output}; validation deployed MAE: {document['best_val_raw_mae']}")
+    return 0
+
+
+def cmd_evaluate_forecast(args):
+    from sbona.physics.forecast import evaluate_forecast, load_forecaster
+
+    cfg, data_root, _ = _load(args)
+    bundle = _bundle_for_c4(args, cfg, data_root)
+    model, document = load_forecaster(args.run, bundle, resolve_device(args.device))
+    if cfg.to_dict() != document["config"]:
+        # Tuple/list normalisation is handled by PhysicsConfig itself.
+        if cfg.hash != PhysicsConfig.from_dict(document["config"]).hash:
+            raise ValueError("evaluation config differs from trained forecast config")
+    destination = Path(args.run)
+    prediction_path = (
+        destination / f"predictions_{args.split}.npz" if args.save_predictions else None
+    )
+    metrics = evaluate_forecast(
+        model,
+        bundle,
+        args.split,
+        cfg,
+        device=resolve_device(args.device),
+        batch_limit=args.batch_limit,
+        predictions=prediction_path,
+    )
+    metrics["scientific"] = metrics["scientific"] and document["scientific"]
+    write_json(destination / f"metrics_{args.split}.json", metrics)
+    print(json.dumps(metrics, indent=2, default=str))
+    return 0
+
+
+def cmd_profile_forecast(args):
+    from sbona.evaluation.profiler import measure_latency
+    from sbona.physics.forecast import load_forecaster
+
+    cfg, data_root, _ = _load(args)
+    bundle = _bundle_for_c4(args, cfg, data_root)
+    device = resolve_device(args.device)
+    model, _ = load_forecaster(args.run, bundle, device)
+    sample = next(iter(make_physics_loader(bundle, "val", args.batch_size)))
+    inp = move_physics_sample(sample, device).physics_input
+    graph, physical, scaler = (
+        bundle.legacy_graph.to(device),
+        bundle.graph.to(device),
+        bundle.flow_scaler.to(device),
+    )
+
+    def analytic():
+        return model(inp, graph, physical, scaler, variance=False)["mean"]
+
+    def explicit():
+        return model(inp, graph, physical, scaler, variance=False, explicit_mean=True)["mean"]
+
+    with torch.no_grad():
+        a, b = analytic(), explicit()
+        difference = (a - b).abs()
+        report = {
+            "batch_size": args.batch_size,
+            "device": str(device),
+            "mean_max_absolute_error": float(difference.max()),
+            "mean_relative_l2_error": float((a - b).norm() / b.norm().clamp_min(1e-8)),
+            "analytic": measure_latency(analytic, args.warmup, args.iterations, device),
+            "explicit": measure_latency(explicit, args.warmup, args.iterations, device),
+            "includes": "history descriptors, retrieval, backbone, center, coefficient head, synthesis",
+        }
+    write_json(Path(args.run) / "profile.json", report)
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def cmd_predict(args):
+    import numpy as np
+
+    from sbona.physics.data import move_physics_input
+    from sbona.physics.forecast import input_from_history, load_forecaster
+
+    cfg, data_root, _ = _load(args)
+    bundle = _bundle_for_c4(args, cfg, data_root)
+    device = resolve_device(args.device)
+    model, _ = load_forecaster(args.run, bundle, device)
+    with np.load(args.history, allow_pickle=False) as archive:
+        if set(archive.files) != {"traffic_raw", "origins"}:
+            raise ValueError("history NPZ must contain only traffic_raw and origins")
+        inp = input_from_history(archive["traffic_raw"], archive["origins"], bundle)
+    inp = move_physics_input(inp, device)
+    with torch.no_grad():
+        result = model(
+            inp,
+            bundle.legacy_graph.to(device),
+            bundle.graph.to(device),
+            bundle.flow_scaler.to(device),
+        )
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        output,
+        origins=inp.origins.cpu().numpy(),
+        **{
+            key: result[key].cpu().numpy()
+            for key in ("mean", "variance", "coefficients", "weights")
+        },
+    )
+    print(f"predictions: {output}")
     return 0
 
 

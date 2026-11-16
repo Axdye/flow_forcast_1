@@ -1,50 +1,8 @@
-# PEMS08 / L=12 / T=12 / seed 11, high-dimensional q/o/v center.
-# First executable baseline, not a tuned optimum.  All paths are relative to
-# the repository root; local data and runs are git-ignored.
-schema_version: 1
-protocol_id: qov_center_v1
-seed: 11
-
+# Defaults live in physics/config.py; local roots can be overridden by CLI/env.
 bundle:
   dataset: PEMS08
-  history: 12
-  horizon: 12
-  steps_per_day: 288
-  window_policy: from_bundle
-  verify_files: true
-
 base:
-  # Legacy config generated inside the bundle (target_only, no weekdays).
   config_file: PEMS08/configs/staeformer_L12_T12_s11.json
-  # Set on the server, or pass --base-checkpoint; no auto-discovery.
-  checkpoint: null
-
-center:
-  channels: [flow, occupancy, speed]
-  hidden_dim: 64
-  temporal_dim: 32
-  temporal_kernel: 3
-  head_hidden_dim: 128
-  dropout: 0.0
-  zero_init: true
-  spatial_context: P_ctx
-
-training:
-  batch_size: 32
-  eval_batch_size: 64
-  lr: 0.001
-  weight_decay: 0.0001
-  max_epochs: 60
-  patience: 10
-  gradient_clip: 1.0
-  min_delta: 0.0
-  num_workers: 0
-  precision: fp32
-
-evaluation:
-  horizons: [3, 6, 12]
-  mape_min_abs_target: 1.0
-
 paths:
-  data_root: ./data_physics_20261115
-  output_root: ./outputs_physics_20261115
+  data_root: ./data_physics
+  output_root: ./runs/pems08_stae_s11

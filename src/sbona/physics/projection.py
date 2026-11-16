@@ -57,9 +57,7 @@ def _validate(basis: Tensor, residual: Tensor, valid: Tensor) -> None:
     if basis.dim() != 5:
         raise ProjectionError(f"basis must be [B, M, T, N, 1], got {tuple(basis.shape)}")
     if residual.shape != basis.shape[0:1] + basis.shape[2:]:
-        raise ProjectionError(
-            f"residual shape {tuple(residual.shape)} must be [B, T, N, 1]"
-        )
+        raise ProjectionError(f"residual shape {tuple(residual.shape)} must be [B, T, N, 1]")
     if residual.shape != valid.shape:
         raise ProjectionError("residual and valid shapes must match")
     if residual.dtype != basis.dtype:
@@ -73,6 +71,7 @@ def masked_ridge(
     *,
     ridge: float = 1e-6,
     normalize: bool = True,
+    compute_diagnostics: bool = True,
 ) -> ProjectionResult:
     """Solve the masked ridge problem for every sample in the batch."""
     _validate(basis, residual, valid)
@@ -85,9 +84,14 @@ def masked_ridge(
     flat_valid = valid.reshape(batch, -1).to(torch.float64)
 
     if normalize:
-        norms = torch.sqrt(
-            (flat_basis**2 * flat_valid.unsqueeze(1)).sum(dim=2).clamp_min(0.0)
-        )  # [B, M]
+        squared_norms = (flat_basis**2 * flat_valid.unsqueeze(1)).sum(dim=2)
+        # sqrt'(0) is infinite: a later where() does not prevent NaN gradients
+        # through an inactive pressure/unsupported FD atom.
+        norms = torch.where(
+            squared_norms > NORM_EPS**2,
+            squared_norms.clamp_min(NORM_EPS**2).sqrt(),
+            torch.zeros_like(squared_norms),
+        )
     else:
         norms = torch.ones((batch, count), dtype=torch.float64, device=basis.device)
     active = norms > NORM_EPS
@@ -121,34 +125,38 @@ def masked_ridge(
             fallback[index] = True
             solution = torch.linalg.lstsq(matrix, vector.unsqueeze(1)).solution.squeeze(1)
         solutions[index] = solution
-        ranks[index] = int(torch.linalg.matrix_rank(matrix).item())
-        try:
-            conditions[index] = float(torch.linalg.cond(matrix).item())
-        except RuntimeError:
-            conditions[index] = float("inf")
+        if compute_diagnostics:
+            # Ridge makes its system full rank even when P has duplicate
+            # directions. Diagnose the UNREGULARISED active Gram instead.
+            geometry = (matrix - float(ridge) * diagonal[0]).detach()
+            geometry = geometry[active[index]][:, active[index]]
+            ranks[index] = int(torch.linalg.matrix_rank(geometry).item())
+            try:
+                conditions[index] = float(torch.linalg.cond(geometry).item())
+            except RuntimeError:
+                conditions[index] = float("inf")
 
     solutions = torch.where(active, solutions, torch.zeros_like(solutions))
     coefficients_raw = solutions / safe_norms
-    coefficients_raw = torch.where(
-        active, coefficients_raw, torch.zeros_like(coefficients_raw)
-    )
+    coefficients_raw = torch.where(active, coefficients_raw, torch.zeros_like(coefficients_raw))
     reconstruction = torch.einsum("bm,bmtn->btn", coefficients_raw.float(), basis[..., 0])
     reconstruction = reconstruction.unsqueeze(-1).to(residual.dtype)
 
+    observed_conditions = conditions[~torch.isnan(conditions)]
+    safe_conditions = observed_conditions.clamp_max(1e30)
     diagnostics = {
+        "geometry": "unregularized_active_gram",
+        "computed": compute_diagnostics,
+        "condition_cap": 1e30,
         "ridge": float(ridge),
         "normalized": bool(normalize),
         "rank_mean": float(ranks.float().mean().item()) if batch else 0.0,
         "rank_min": int(ranks.min().item()) if batch else 0,
         "rank_max": int(ranks.max().item()) if batch else 0,
         "condition_median": (
-            float(torch.nanmedian(conditions).item()) if batch else None
+            float(safe_conditions.median().item()) if safe_conditions.numel() else None
         ),
-        "condition_max": (
-            float(torch.nan_to_num(conditions, nan=0.0, posinf=1e30).max().item())
-            if batch
-            else None
-        ),
+        "condition_max": (float(safe_conditions.max().item()) if safe_conditions.numel() else None),
         "active_mean": float(active.float().sum(dim=1).mean().item()) if batch else 0.0,
         "fallback_samples": int(fallback.sum().item()),
         "samples": int(batch),
@@ -213,12 +221,8 @@ def coefficient_energy(
     return {
         "mean_abs": float(magnitudes.mean().item()) if values.numel() else None,
         "max_abs": float(magnitudes.max().item()) if values.numel() else None,
-        "positive_fraction": float((values > 0).float().mean().item())
-        if values.numel()
-        else None,
-        "negative_fraction": float((values < 0).float().mean().item())
-        if values.numel()
-        else None,
+        "positive_fraction": float((values > 0).float().mean().item()) if values.numel() else None,
+        "negative_fraction": float((values < 0).float().mean().item()) if values.numel() else None,
         "active_fraction": float(mask.float().mean().item()) if mask.numel() else None,
     }
 

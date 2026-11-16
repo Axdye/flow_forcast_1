@@ -64,7 +64,9 @@ def test_zero_init_makes_center_identical_to_base(
 def test_backbone_stays_frozen_and_in_eval(
     physics_config, bundle, base_config, base_checkpoint
 ) -> None:
-    center = _center(physics_config, bundle, base_config, base_checkpoint, ("flow", "occupancy", "speed"))
+    center = _center(
+        physics_config, bundle, base_config, base_checkpoint, ("flow", "occupancy", "speed")
+    )
     center.train()
     assert not center.backbone.model.training
     assert all(not parameter.requires_grad for parameter in center.backbone.parameters())
@@ -89,8 +91,16 @@ def test_qov_variant_differs_from_flow_only_in_the_encoder(
     assert flow.kind == "flow_residual"
     assert qov.kind == "qov_residual"
 
-    flow_state = {name: value for name, value in flow.state_dict().items() if not name.startswith("qov_encoder.conv.")}
-    qov_state = {name: value for name, value in qov.state_dict().items() if not name.startswith("qov_encoder.conv.")}
+    flow_state = {
+        name: value
+        for name, value in flow.state_dict().items()
+        if not name.startswith("qov_encoder.conv.")
+    }
+    qov_state = {
+        name: value
+        for name, value in qov.state_dict().items()
+        if not name.startswith("qov_encoder.conv.")
+    }
     assert set(flow_state) == set(qov_state)
     for name, value in flow_state.items():
         assert value.shape == qov_state[name].shape

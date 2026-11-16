@@ -60,9 +60,7 @@ def test_base_checkpoint_identity_accepts_matching_stage_a(
         assert key in hashes
 
 
-def test_wrong_base_data_hash_is_rejected(
-    bundle, base_config, base_checkpoint, tmp_path
-) -> None:
+def test_wrong_base_data_hash_is_rejected(bundle, base_config, base_checkpoint, tmp_path) -> None:
     payload = _load_payload(base_checkpoint)
     payload = {**payload, "hashes": {**payload["hashes"], "data_hash": "0" * 64}}
     bogus = tmp_path / "checkpoint_best.pt"
@@ -108,9 +106,7 @@ def test_one_epoch_center_training_publishes_run(
     output_root = tmp_path / "outputs"
     run_dir = center_run_dir(output_root, cfg, "smoke")
     run = RunArtifacts(run_dir)
-    trainer = CenterTrainer(
-        cfg, base_config, bundle, base_checkpoint, run, torch.device("cpu")
-    )
+    trainer = CenterTrainer(cfg, base_config, bundle, base_checkpoint, run, torch.device("cpu"))
     manifest = create_run_manifest(
         cfg=cfg,
         base_cfg=base_config,
@@ -142,9 +138,7 @@ def test_one_epoch_center_training_publishes_run(
     assert (output_root / "experiments_physics.csv").is_file()
     assert not (run_dir / "failure.json").exists()
     # The center is selected on deployed raw MAE, not on an oracle reconstruction.
-    assert stored["methods"]["center"]["raw_mae_all"] == pytest.approx(
-        stored["selection"]["best"]
-    )
+    assert stored["methods"]["center"]["raw_mae_all"] == pytest.approx(stored["selection"]["best"])
     assert stored["evaluation_scope"] == "full_split"
     assert stored["scientific"] is True
     assert manifest["evaluation_scope"] == "full_split"
@@ -163,9 +157,7 @@ def test_smoke_batches_are_marked_and_skip_the_experiment_table(
     output_root = tmp_path / "outputs"
     run_dir = center_run_dir(output_root, cfg, "smoke-limited")
     run = RunArtifacts(run_dir)
-    trainer = CenterTrainer(
-        cfg, base_config, bundle, base_checkpoint, run, torch.device("cpu")
-    )
+    trainer = CenterTrainer(cfg, base_config, bundle, base_checkpoint, run, torch.device("cpu"))
     manifest = create_run_manifest(
         cfg=cfg,
         base_cfg=base_config,

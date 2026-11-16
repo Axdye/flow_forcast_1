@@ -84,6 +84,8 @@ def resolve_base_config(cfg: PhysicsConfig, data_root: str | Path) -> tuple[Path
             "generated inside the bundle (e.g. PEMS08/configs/staeformer_L12_T12_s11.json)"
         )
     base_cfg = load_config(path)
+    if base_cfg.seed != cfg.seed:
+        raise PhysicsTrainError("base config seed must match the physics seed")
     if base_cfg.data.dataset != cfg.bundle.dataset:
         raise PhysicsTrainError(
             f"base config dataset {base_cfg.data.dataset!r} != bundle dataset "
@@ -295,6 +297,8 @@ class CenterTrainer:
         self.run = run
         self.device = device
         self.base_checkpoint = Path(base_checkpoint)
+        torch.manual_seed(cfg.seed)
+        np.random.seed(cfg.seed)
         self.stats = bundle.flow_scaler.to(device)
         self.graph = bundle.legacy_graph.to(device)
         self.physical_graph = bundle.graph.to(device)
@@ -353,9 +357,7 @@ class CenterTrainer:
             moved = move_physics_sample(sample, self.device)
             target_z = self.stats.standardize(moved.target.values_raw)
             self.optimizer.zero_grad(set_to_none=True)
-            output = self.model(
-                moved.physics_input, self.graph, self.physical_graph, self.stats
-            )
+            output = self.model(moved.physics_input, self.graph, self.physical_graph, self.stats)
             loss, count = _masked_mse(output.center_pred_z, target_z, moved.target.valid)
             if count == 0:
                 continue
@@ -390,17 +392,12 @@ class CenterTrainer:
             if smoke_batches is not None and batch_index >= smoke_batches:
                 break
             moved = move_physics_sample(sample, self.device)
-            output = self.model(
-                moved.physics_input, self.graph, self.physical_graph, self.stats
-            )
+            output = self.model(moved.physics_input, self.graph, self.physical_graph, self.stats)
             target_z = self.stats.standardize(moved.target.values_raw)
             _, count = _masked_mse(output.center_pred_z, target_z, moved.target.valid)
             if count:
                 z_sum += float(
-                    (
-                        ((output.center_pred_z - target_z) ** 2)
-                        * moved.target.valid.float()
-                    ).sum()
+                    (((output.center_pred_z - target_z) ** 2) * moved.target.valid.float()).sum()
                 )
                 z_count += count
             base_acc.update(
@@ -440,6 +437,7 @@ class CenterTrainer:
     ) -> dict[str, Any]:
         return {
             "stage": CENTER_STAGE,
+            "base_smoke_batches": self.base_checkpoint_payload.get("smoke_batches"),
             "model_kind": CENTER_MODEL_KIND,
             "state_dict": self.model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
@@ -461,9 +459,7 @@ class CenterTrainer:
     def load_weights(self, path: str | Path) -> None:
         payload = load_checkpoint(path, map_location=self.device)
         if payload.get("stage") != CENTER_STAGE:
-            raise CheckpointError(
-                f"expected stage {CENTER_STAGE}, got {payload.get('stage')!r}"
-            )
+            raise CheckpointError(f"expected stage {CENTER_STAGE}, got {payload.get('stage')!r}")
         load_state_dict_strict(self.model, payload["state_dict"], "physics center")
         self.model.backbone.set_mode("frozen")
 
@@ -487,6 +483,8 @@ class CenterTrainer:
         parent_hash = checkpoint_sha256(self.base_checkpoint)
         if resume is not None:
             payload = load_checkpoint(resume, map_location=self.device)
+            if payload.get("smoke_batches") is not None and smoke_batches is None:
+                raise PhysicsTrainError("cannot resume a smoke center as a scientific run")
             if payload.get("stage") != CENTER_STAGE:
                 raise CheckpointError(
                     f"expected stage {CENTER_STAGE}, got {payload.get('stage')!r}"
@@ -505,7 +503,11 @@ class CenterTrainer:
         self.run.write_resolved_config(self.cfg.to_yaml())
         started = time.perf_counter()
         latest: Path | None = None
-        best_path: Path | None = None
+        best_path = self.run.path("checkpoint_best.pt") if resume is not None else None
+        if best_path is not None and not best_path.is_file():
+            raise PhysicsTrainError(
+                "resume requires the original run directory and best checkpoint"
+            )
         epochs_run = 0
         for epoch in range(start_epoch, max_epochs):
             train_loss, count, steps = self._train_epoch(epoch, smoke_batches)
@@ -533,6 +535,7 @@ class CenterTrainer:
                 patience_counter=patience_counter,
                 parent_checkpoint_hash=parent_hash,
             )
+            payload["smoke_batches"] = smoke_batches
             latest = save_checkpoint(self.run.path("checkpoint_latest.pt"), payload)
             if improved:
                 best_path = save_checkpoint(self.run.path("checkpoint_best.pt"), payload)
@@ -641,7 +644,10 @@ def finish_center_run(
     """
     trainer.load_weights(best_checkpoint)
     metrics = trainer.validate(smoke_batches)
-    scope = "full_split" if smoke_batches is None else "limited_smoke"
+    scientific = (
+        smoke_batches is None and trainer.base_checkpoint_payload.get("smoke_batches") is None
+    )
+    scope = "full_split" if scientific else "limited_smoke"
     document = physics_metrics_document(
         cfg=cfg,
         bundle=bundle,
@@ -655,12 +661,12 @@ def finish_center_run(
             "center_z_mse": metrics.get("center_z_mse"),
             "evaluation_scope": scope,
             "smoke_batches": smoke_batches,
-            "scientific": smoke_batches is None,
+            "scientific": scientific,
         },
     )
     write_physics_metrics(run.run_dir, document)
     table: Path | None = None
-    if smoke_batches is None:
+    if scientific:
         rows = center_experiment_rows(
             cfg=cfg,
             bundle=bundle,
@@ -680,7 +686,7 @@ def finish_center_run(
         "metrics_file": "metrics.json",
         "evaluation_scope": scope,
         "smoke_batches": smoke_batches,
-        "scientific": smoke_batches is None,
+        "scientific": scientific,
         "experiment_table": None if table is None else str(table),
         "finished_at": _now(),
     }

@@ -178,13 +178,6 @@ class RunArtifacts:
         )
         return path
 
-    def save_top1(self, split: str, index: np.ndarray, logits: np.ndarray, actions: np.ndarray) -> None:
-        np.savez_compressed(
-            self.path(f"top1_{split}.npz"),
-            index=index.astype(np.int64),
-            logits=logits.astype(np.float32),
-            selected_action=actions.astype(np.float32),
-        )
 
 
 def validate_metrics_document(document: dict[str, Any]) -> None:
