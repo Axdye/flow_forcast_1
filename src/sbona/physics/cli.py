@@ -322,6 +322,11 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--split", choices=("val", "test"), default="val")
     evaluate.add_argument("--batch-limit", type=int, default=None)
     evaluate.add_argument("--save-predictions", action="store_true")
+    evaluate.add_argument(
+        "--save-support",
+        action="store_true",
+        help="also cache the raw mixture for common-grid calibration scores",
+    )
     evaluate.set_defaults(func=cmd_evaluate_forecast)
 
     predict = sub.add_parser(
@@ -1086,7 +1091,9 @@ def cmd_evaluate_forecast(args):
             raise ValueError("evaluation config differs from trained forecast config")
     destination = Path(args.run)
     prediction_path = (
-        destination / f"predictions_{args.split}.npz" if args.save_predictions else None
+        destination / f"predictions_{args.split}.npz"
+        if args.save_predictions or args.save_support
+        else None
     )
     metrics = evaluate_forecast(
         model,
@@ -1096,6 +1103,11 @@ def cmd_evaluate_forecast(args):
         device=resolve_device(args.device),
         batch_limit=args.batch_limit,
         predictions=prediction_path,
+        save_support=args.save_support,
+        metadata={
+            "model_sha256": document["model_sha256"],
+            "bundle_fingerprint": bundle.identity["bundle_fingerprint"],
+        },
     )
     metrics["scientific"] = metrics["scientific"] and document["scientific"]
     write_json(destination / f"metrics_{args.split}.json", metrics)

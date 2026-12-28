@@ -117,15 +117,18 @@ class TrafficForecaster(nn.Module):
         explicit_mean=False,
     ):
         with torch.no_grad():
-            center = self.center(inp, graph, physical_graph, scaler).center_pred_raw
-        return self.from_center(
+            base = self.center(inp, graph, physical_graph, scaler)
+        result = self.from_center(
             inp,
             physical_graph,
-            center,
+            base.center_pred_raw,
             candidates=candidates,
             variance=variance,
             explicit_mean=explicit_mean,
         )
+
+        result["base"] = base.base_pred_raw
+        return result
 
     def from_center(
         self,
@@ -468,7 +471,18 @@ def load_forecaster(folder, bundle, device):
 
 
 @torch.no_grad()
-def evaluate_forecast(model, bundle, split, cfg, *, device, batch_limit=None, predictions=None):
+def evaluate_forecast(
+    model,
+    bundle,
+    split,
+    cfg,
+    *,
+    device,
+    batch_limit=None,
+    predictions=None,
+    save_support=False,
+    metadata=None,
+):
     model.eval()
     metrics = {
         name: MetricAccumulator(cfg.evaluation.mape_min_abs_target, cfg.evaluation.horizons)
@@ -536,6 +550,13 @@ def evaluate_forecast(model, bundle, split, cfg, *, device, batch_limit=None, pr
             outputs.append(
                 {
                     "origins": inp.origins.cpu().numpy(),
+                    "base": result["base"].cpu().numpy(),
+                    "center": result["center"].cpu().numpy(),
+                    **(
+                        {"support": candidates.cpu().numpy(), "weights": weights.cpu().numpy()}
+                        if save_support
+                        else {}
+                    ),
                     "mean": result["mean"].cpu().numpy(),
                     "variance": result["variance"].cpu().numpy(),
                     "target": target.values_raw.cpu().numpy(),
@@ -550,7 +571,13 @@ def evaluate_forecast(model, bundle, split, cfg, *, device, batch_limit=None, pr
     health["oracle_winner_usage"] = usage.tolist()
     if predictions is not None:
         np.savez_compressed(
-            predictions, **{k: np.concatenate([o[k] for o in outputs]) for k in outputs[0]}
+            predictions,
+            neighbors=model.neighbors,
+            split=split,
+            seed=cfg.seed,
+            limited=batch_limit is not None,
+            **(metadata or {}),
+            **{k: np.concatenate([o[k] for o in outputs]) for k in outputs[0]},
         )
     return {
         "split": split,

@@ -44,6 +44,11 @@ def main(argv=None):
     p.add_argument("--uniform-weights", action="store_true")
     p.add_argument("--device", default="auto")
     p.add_argument("--smoke-batches", type=int)
+    p.add_argument(
+        "--save-support",
+        action="store_true",
+        help="include raw mixture support in val/test prediction caches",
+    )
     p.add_argument("--skip-diagnostics", action="store_true")
     p.add_argument(
         "--evaluate-test",
@@ -249,9 +254,10 @@ def main(argv=None):
         root / "forecast",
         *(["--uniform-weights"] if args.uniform_weights else []),
     )
-    run("evaluate", "--run", root / "forecast", "--split", "val", "--save-predictions", *limit)
+    save = "--save-support" if args.save_support else "--save-predictions"
+    run("evaluate", "--run", root / "forecast", "--split", "val", save, *limit)
     if args.evaluate_test:
-        run("evaluate", "--run", root / "forecast", "--split", "test", "--save-predictions", *limit)
+        run("evaluate", "--run", root / "forecast", "--split", "test", save, *limit)
     run(
         "profile",
         "--run",
