@@ -105,6 +105,8 @@ def main(argv=None):
         for path in sorted(paths):
             if path.parts[0] in ("outputs", "deliveries", ".git", ".baseline_sources"):
                 continue
+            if path.parts[:2] == ("offline", "wheels"):
+                continue  # Added below from the verified wheel inventory.
             file = ROOT / path
             if file.is_file():
                 archive.add(

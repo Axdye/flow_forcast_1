@@ -1,5 +1,7 @@
 # SBoN-Adapter：物理字典与检索多未来预测
 
+本分支为补实验离线交付分支：直接下载 ZIP 即包含 SCALE/DeepSTUQ 官方源码与 Linux x86_64 / Python 3.14 的额外依赖。解压后执行 `python scripts/install_calibration_offline.py`，实验命令见[第二轮补实验说明](docs/calibration/FOLLOWUP.md)。
+
 当前唯一主线：**原始 q/o/v 数据 → 新 Backbone → 高维确定性中心 → 可学习物理字典 → Retrieve–Adapt → 系数多未来 → 混合均值与解析矩**。
 
 旧五维动作、事件解码器、Router、GRPO/Oracle 加权候选训练及其命令已删除。历史实现可从 Git 历史查看，不作为当前实验入口。当前代码完成本地 CPU/synthetic 验证；真实数据训练、GPU 性能及论文结论需要运行后确认。

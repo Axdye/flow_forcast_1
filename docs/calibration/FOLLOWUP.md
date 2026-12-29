@@ -4,6 +4,14 @@
 
 **安装与上传**
 
+GitHub 交付分支为 `codex/calibration-followup-offline-py314`。可直接下载[该分支 ZIP](https://github.com/Axdye/flow_forcast_1/archive/refs/heads/codex/calibration-followup-offline-py314.zip)，解压后进入含 `pyproject.toml` 的目录，执行：
+
+```bash
+python scripts/install_calibration_offline.py
+```
+
+该分支已经将 `offline/wheels/` 的 19 个额外依赖 wheel 纳入 Git，两个官方源码压缩包也在仓库内。下载 ZIP 即包含所需文件，不需要额外下载交付 tar.gz；下述 tar.gz 是另一种等价交付方式。基础环境与目标平台要求相同。
+
 交付包为 deliveries/flow_forcast_calibration_followup_linux314.tar.gz，附有 SHA256 校验文件。包内包括本分支代码、两个完整的官方源码压缩包、锁定版本的额外依赖 wheel、绘图脚本和本说明。目标为 Linux x86_64、CPython 3.14.4（cp314，非自由线程构建），glibc 至少 2.28。
 
 PyTorch、NumPy、SciPy、PyYAML 使用现有环境。安装器检查基础依赖版本，额外 wheel 的版本约束与依赖闭包已经核对。NumPy 需 >=2.0，SciPy 需 >=1.12。离线包包含 setuptools/wheel，项目安装过程不访问网络。
