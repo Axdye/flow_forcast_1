@@ -1,0 +1,15 @@
+# Basic environment supplies torch, numpy, scipy, PyYAML, pip and setuptools.
+matplotlib>=3.10
+contourpy
+cycler
+fonttools
+kiwisolver
+packaging
+pillow
+pyparsing
+python-dateutil
+six
+tqdm
+scikit-learn>=1.7
+joblib
+threadpoolctl

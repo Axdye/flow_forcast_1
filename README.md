@@ -6,6 +6,7 @@
 
 - [运行说明](docs/physics/RUNS.md)：开发机安装、下载数据、一键运行、部署和恢复。
 - [方法与接口](docs/physics/METHOD.md)：物理机制、监督边界、检索清洗、概率损失与矩计算。
+- [第二轮补实验与 Python 3.14 离线包](docs/calibration/FOLLOWUP.md)：异常单元复算、护栏公平对比、正文图数据、QRF 计时和 SCALE/DeepSTUQ 作者组件。
 - [工作一单种子补实验](docs/calibration/EXPERIMENTS.md)：分组消融、审计选组、原始残差对照、外部适配与部署计时。
 - [实验矩阵](docs/physics/EXPERIMENTS.md)：前期诊断、主对照、消融及结果汇总。
 - [来源锁](scripts/physics_data_v1/pems_sources.lock.json)与[数据脚本](scripts/physics_data_v1/README.md)：PEMS04/08 固定源数据与重建规则。

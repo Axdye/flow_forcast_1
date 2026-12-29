@@ -1,0 +1,16 @@
+{
+  "scale": {
+    "repository": "https://github.com/IRMVLab/SCALE",
+    "revision": "75ab8ddfffe3bce9a1ca985221199c789f13813f",
+    "archive": "scale-75ab8ddfffe3.zip",
+    "sha256": "04026a54b796529da7629dac1c6667a3a00c49faabf8fea06cbab2b13ab938df",
+    "bytes": 579474
+  },
+  "deepstuq": {
+    "repository": "https://github.com/WeizhuQIAN/DeepSTUQ_Pytorch",
+    "revision": "4f2281531d07b48ba81aa1c519a90e65a71993e2",
+    "archive": "deepstuq-4f2281531d07.zip",
+    "sha256": "12d8e5bfa40ae0f370bd96e1bdc2b13879cea458289c51476d4cf5faf09df195",
+    "bytes": 1953079
+  }
+}

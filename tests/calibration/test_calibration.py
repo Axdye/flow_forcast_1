@@ -312,8 +312,10 @@ def test_deployment_table_roundtrip_matches_numpy_without_targets(tmp_path, grou
 
 def test_float32_external_levels_preserve_supported_metrics():
     data = sample()
+
     def q(i, h, n):
         return np.tile(np.linspace(-1, 1, len(LEVELS)), (len(i), 1))
+
     a = score(data, q, LEVELS)
     b = score(data, q, LEVELS.astype(np.float32))
     assert b["metrics"] == pytest.approx(a["metrics"], rel=1e-6)

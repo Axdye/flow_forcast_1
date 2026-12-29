@@ -24,56 +24,71 @@ def causal_history(folds, length=12):
     return features.astype(np.float32), calendar.astype(np.float32)
 
 
-def forest_quantiles(x, y, queries, levels, trees, chunk=128):
-    """QRF conditional CDF: each leaf distributes a tree's mass uniformly to its members."""
-    from sklearn.ensemble import RandomForestRegressor
+class ForestCDF:
+    """Reusable QRF predictor, retaining training membership and response ranks."""
 
-    forest = RandomForestRegressor(
-        n_estimators=trees,
-        random_state=11,
-        bootstrap=False,
-        max_features=0.7,
-        min_samples_leaf=5,
-        max_depth=10,
-    )
-    forest.fit(x, y)
-    leaves = forest.apply(x)
-    order = np.argsort(y, axis=0)
-    out = np.empty((len(queries), y.shape[1], len(levels)), np.float32)
-    for start in range(0, len(queries), chunk):
-        q = forest.apply(queries[start : start + chunk])
-        mass = np.zeros((len(q), len(x)))
-        for train, test in zip(leaves.T, q.T, strict=True):
-            same = test[:, None] == train
-            mass += same / same.sum(axis=1, keepdims=True)
-        for h, index in enumerate(order.T):
-            cdf = np.cumsum(mass[:, index], axis=1) / trees
-            cdf /= cdf[:, -1:]
-            threshold = np.asarray(levels) - 8 * np.finfo(cdf.dtype).eps
-            where = np.stack([np.searchsorted(row, threshold) for row in cdf])
-            out[start : start + len(q), h] = y[index[where], h]
-    return out
+    def __init__(self, x, y, trees=32):
+        from sklearn.ensemble import RandomForestRegressor
+
+        self.forest = RandomForestRegressor(
+            n_estimators=trees,
+            random_state=11,
+            bootstrap=False,
+            max_features=0.7,
+            min_samples_leaf=5,
+            max_depth=10,
+        )
+        self.forest.fit(x, y)
+        self.leaves = self.forest.apply(x)
+        self.y = np.asarray(y)
+        self.order = self.y.argsort(axis=0)
+        self.trees = trees
+
+    def predict(self, queries, levels=LEVELS, chunk=128):
+        out = np.empty((len(queries), self.y.shape[1], len(levels)), np.float32)
+        for start in range(0, len(queries), chunk):
+            q = self.forest.apply(queries[start : start + chunk])
+            mass = np.zeros((len(q), len(self.y)))
+            for train, test in zip(self.leaves.T, q.T, strict=True):
+                same = test[:, None] == train
+                mass += same / same.sum(axis=1, keepdims=True)
+            for h, index in enumerate(self.order.T):
+                cdf = np.cumsum(mass[:, index], axis=1) / self.trees
+                cdf /= cdf[:, -1:]
+                threshold = np.asarray(levels) - 8 * np.finfo(cdf.dtype).eps
+                where = np.stack([np.searchsorted(row, threshold) for row in cdf])
+                out[start : start + len(q), h] = self.y[index[where], h]
+        return out
+
+
+def forest_quantiles(x, y, queries, levels, trees, chunk=128):
+    return ForestCDF(x, y, trees).predict(queries, levels, chunk)
+
+
+class ResidualQRF:
+    """One forest per node. Predict accepts observed residual contexts and shared means."""
+
+    def __init__(self, folds, trees=32):
+        features, _ = causal_history(folds)
+        y = np.concatenate([x.target - x.mean for x in folds[:-1]])
+        valid = np.concatenate([x.valid for x in folds[:-1]])
+        self.models = []
+        for n in range(y.shape[2]):
+            active = valid[:, :, n].all(1)
+            if active.sum() < 5:
+                raise ValueError(f"insufficient complete QRF samples for node {n}")
+            self.models.append(ForestCDF(features[: len(y), :, n][active], y[active, :, n], trees))
+
+    def predict(self, context, mean):
+        out = np.empty((*mean.shape, len(LEVELS)), np.float32)
+        for n, model in enumerate(self.models):
+            out[:, :, n] = model.predict(context[:, :, n])
+        return out + mean[..., None]
 
 
 def spci_qrf(folds, trees):
-    """Frozen, equal-tailed SPCI variant on supplied residuals. No bootstrap refits."""
     features, _ = causal_history(folds)
-    y = np.concatenate([x.target - x.mean for x in folds[:-1]])
-    valid = np.concatenate([x.valid for x in folds[:-1]])
-    evaluation = folds[-1]
-    out = np.empty((*evaluation.mean.shape, len(LEVELS)), np.float32)
-    for n in range(y.shape[2]):
-        active = valid[:, :, n].all(1)
-        if active.sum() < 5:
-            raise ValueError(f"insufficient complete QRF samples for node {n}")
-        out[:, :, n] = forest_quantiles(
-            features[: len(y), :, n][active],
-            y[active, :, n],
-            features[len(y) :, :, n],
-            LEVELS,
-            trees,
-        )
-    return out + evaluation.mean[..., None]
+    return ResidualQRF(folds, trees).predict(features[-len(folds[-1].origins) :], folds[-1].mean)
 
 
 def scale_model(source, bundle, device):

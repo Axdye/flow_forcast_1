@@ -1,0 +1,153 @@
+{
+  "target": {
+    "system": "Linux",
+    "architecture": "x86_64",
+    "python": "3.14.4",
+    "abi": "cp314",
+    "glibc_min": "2.28"
+  },
+  "base_environment_requirements": [
+    "PyYAML>=6.0",
+    "numpy>=1.25",
+    "numpy>=1.26.3",
+    "numpy>=2.0",
+    "scipy>=1.12.0",
+    "torch>=2.2"
+  ],
+  "files": [
+    {
+      "name": "cloudpickle",
+      "version": "3.1.3",
+      "path": "offline/wheels/cloudpickle-3.1.3-py3-none-any.whl",
+      "sha256": "1654f4f18e416447210a63c5c25a135d65a292156aa5fa519dfa4baf7726dddb",
+      "bytes": 22399
+    },
+    {
+      "name": "contourpy",
+      "version": "1.4.0",
+      "path": "offline/wheels/contourpy-1.4.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "e439ab450c93455feb0218532ded3e946ec7a9b5f459069f122cfa44b89229f6",
+      "bytes": 384850
+    },
+    {
+      "name": "cycler",
+      "version": "0.12.1",
+      "path": "offline/wheels/cycler-0.12.1-py3-none-any.whl",
+      "sha256": "85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30",
+      "bytes": 8321
+    },
+    {
+      "name": "fonttools",
+      "version": "4.69.1",
+      "path": "offline/wheels/fonttools-4.69.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "sha256": "b8049f31d648732458a4b1c7b2e68b5ce90c7f033961990bf3dbfecfe688343c",
+      "bytes": 6634523
+    },
+    {
+      "name": "joblib",
+      "version": "1.6.0",
+      "path": "offline/wheels/joblib-1.6.0-py3-none-any.whl",
+      "sha256": "3dbbf9f6e4b592a2357b854608e980fe6390d131d7a82f011a377ef2ebef7aba",
+      "bytes": 306115
+    },
+    {
+      "name": "kiwisolver",
+      "version": "1.5.1",
+      "path": "offline/wheels/kiwisolver-1.5.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "sha256": "18a0cfb124546a4c2e6087c5f3029c7f44b37c85b142e0ced71f73a7599ac208",
+      "bytes": 1475867
+    },
+    {
+      "name": "matplotlib",
+      "version": "3.11.2",
+      "path": "offline/wheels/matplotlib-3.11.2-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "8c8255de28f986d935a64c9ca71c0ec2d2f41d355691f5ea684725dc91413f71",
+      "bytes": 10954597
+    },
+    {
+      "name": "narwhals",
+      "version": "2.31.0",
+      "path": "offline/wheels/narwhals-2.31.0-py3-none-any.whl",
+      "sha256": "0c24d825592f8dee23e9fc869d7a129456481f6e7708def3091d04f68efafde6",
+      "bytes": 510583
+    },
+    {
+      "name": "packaging",
+      "version": "26.4",
+      "path": "offline/wheels/packaging-26.4-py3-none-any.whl",
+      "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+      "bytes": 140049
+    },
+    {
+      "name": "pillow",
+      "version": "13.0.0",
+      "path": "offline/wheels/pillow-13.0.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "e91c2b1cbeae768c98752e67e717e283d68dae45717b41f2d91eaee648e37b7d",
+      "bytes": 7142574
+    },
+    {
+      "name": "pyparsing",
+      "version": "3.3.4",
+      "path": "offline/wheels/pyparsing-3.3.4-py3-none-any.whl",
+      "sha256": "908d480b884e4c8418067f47abf4c4a90ac920b2b4e9436d6ca18080337b2dac",
+      "bytes": 124815
+    },
+    {
+      "name": "python-dateutil",
+      "version": "4.0.0",
+      "path": "offline/wheels/python_dateutil-4.0.0-py3-none-any.whl",
+      "sha256": "a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c",
+      "bytes": 92853
+    },
+    {
+      "name": "scikit-learn",
+      "version": "1.10.0",
+      "path": "offline/wheels/scikit_learn-1.10.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "529afc9746ace0f4d21b65f2cb7b152eae873ac5f8ff193cbc04cd81357e9e10",
+      "bytes": 9560350
+    },
+    {
+      "name": "setuptools",
+      "version": "84.2.1",
+      "path": "offline/wheels/setuptools-84.2.1-py3-none-any.whl",
+      "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+      "bytes": 876263
+    },
+    {
+      "name": "six",
+      "version": "1.17.0",
+      "path": "offline/wheels/six-1.17.0-py2.py3-none-any.whl",
+      "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+      "bytes": 11050
+    },
+    {
+      "name": "threadpoolctl",
+      "version": "3.8.0",
+      "path": "offline/wheels/threadpoolctl-3.8.0-py3-none-any.whl",
+      "sha256": "f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da",
+      "bytes": 32091
+    },
+    {
+      "name": "tqdm",
+      "version": "4.70.2",
+      "path": "offline/wheels/tqdm-4.70.2-py3-none-any.whl",
+      "sha256": "5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e",
+      "bytes": 80326
+    },
+    {
+      "name": "tzdata",
+      "version": "2026.6",
+      "path": "offline/wheels/tzdata-2026.6-py2.py3-none-any.whl",
+      "sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+      "bytes": 348210
+    },
+    {
+      "name": "wheel",
+      "version": "0.48.0",
+      "path": "offline/wheels/wheel-0.48.0-py3-none-any.whl",
+      "sha256": "3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab",
+      "bytes": 33320
+    }
+  ],
+  "validation": "wheel dependency closure and SHA256 verified; binaries not executed on macOS"
+}

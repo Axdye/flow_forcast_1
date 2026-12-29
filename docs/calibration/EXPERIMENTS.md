@@ -136,3 +136,9 @@ python -m pytest tests/calibration tests/physics/test_forecast_pipeline.py tests
 ```
 
 测试覆盖独立数值公式、分块一致性、非交叉、缺失值、自动选组、时间隔离、缓存身份、部署一致性。全项目测试命令为 python -m pytest -q。
+
+## 正式实验报告归档
+
+[2026-12-29 用户提供的完整报告](RESULTS_20261229.md)与[结果复核及论文调整建议](ANALYSIS_20261229.md)已归档。前者保留原文，后者区分表内支持的结论与尚需核实的主张。
+
+[第二轮离线核查、护栏公平对比、绘图与离线依赖包](FOLLOWUP.md)覆盖后续实验。

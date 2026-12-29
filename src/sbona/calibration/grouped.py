@@ -139,13 +139,19 @@ def select(train, audit, calibration, min_count):
             **explained(train, audit, g),
             "min_count": int(counts.min()),
             "audit_wis": score(audit, candidate.predict(audit))["metrics"]["wis"],
+            "audit_wis_guarded": score(audit, candidate.guarded().predict(audit))["metrics"]["wis"],
         }
     eligible = [
         g for g in GROUPS if stats[g]["min_count"] >= min_count and stats[g]["scale_r2"] > 0
     ]
     best = max(eligible, key=lambda g: stats[g]["scale_r2"], default="horizon")
     direct = min(GROUPS, key=lambda g: stats[g]["audit_wis"])
-    return {"audit": best, "validation_wis": direct}, stats
+    guarded_direct = min(GROUPS, key=lambda g: stats[g]["audit_wis_guarded"])
+    return {
+        "audit": best,
+        "validation_wis": direct,
+        "validation_wis_guarded": guarded_direct,
+    }, stats
 
 
 def compare(train, audit, calibration, evaluation, min_count):
@@ -155,7 +161,12 @@ def compare(train, audit, calibration, evaluation, min_count):
     for group in GROUPS:
         table = horizon if group == "horizon" else fit(calibration, group, horizon.values)
         results[group] = score(evaluation, table.predict(evaluation)) | {"fallback": table.reasons}
-        if group in (JOINT, choices["audit"]):
+        if group in (
+            JOINT,
+            choices["audit"],
+            choices["validation_wis"],
+            choices["validation_wis_guarded"],
+        ):
             guarded = table.guarded()
             key = group + "_guarded"
             if np.array_equal(guarded.values, table.values, equal_nan=True):
@@ -167,6 +178,9 @@ def compare(train, audit, calibration, evaluation, min_count):
     results["audit"] = results[choices["audit"] + "_guarded"]
     results["audit_no_guard"] = results[choices["audit"]]
     results["validation_wis"] = results[choices["validation_wis"]]
+    results["validation_wis_post_guard"] = results[choices["validation_wis"] + "_guarded"]
+    results["validation_wis_guarded"] = results[choices["validation_wis_guarded"] + "_guarded"]
+    results["validation_wis_guarded_no_guard"] = results[choices["validation_wis_guarded"]]
     # Same point forecast and same cells, isolate the effect of learned scale.
     raw = replace(calibration, sigma=np.ones_like(calibration.sigma))
     raw_eval = replace(evaluation, sigma=np.ones_like(evaluation.sigma))

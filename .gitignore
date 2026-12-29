@@ -36,3 +36,9 @@ dist/
 /data_physics_*/
 /outputs_physics_*/
 /.venv-physics-dev/
+
+/.baseline_sources/
+
+/offline/wheels/
+
+/deliveries/

@@ -98,3 +98,7 @@ SCALE、CoRel、QRF 从模型预测的一步残差中构建 12 步历史。在�
 | mean | 可选，自身点预测，形状 [B,T,N] |
 
 数据对齐、原模型身份、任务和分位数组形状不符时立即报错。只导出单区间的方法可以只给两个分位数，程序不会为它补造完整分布。
+
+## 第二轮离线入口
+
+SCALE 与 DeepSTUQ 新增作者组件训练入口 scripts/run_official_calibration_baseline.py，完整源码压缩包随交付提供。Python 3.14.4 的离线安装、作者代码修正和公平比较协议见 [FOLLOWUP.md](FOLLOWUP.md)。CoRel 旧适配入口保留，本轮离线包不提供它的源码或 PyG 依赖。
